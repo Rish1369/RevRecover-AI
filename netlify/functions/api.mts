@@ -881,8 +881,19 @@ function analyzeUtterance(utterance: string, customerName: string | null, amount
 async function callGeminiJson<T>(systemPrompt: string, userPrompt: string): Promise<T | null> {
   const apiKey = Netlify.env.get("GEMINI_API_KEY");
   if (!apiKey) return null;
-  const model = Netlify.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const model = Netlify.env.get("GEMINI_MODEL") || "gemini-3-flash-preview";
+  const url = apiKey.startsWith("AQ.")
+    ? `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const genConfig: Record<string, unknown> = {
+    temperature: 0.1,
+    maxOutputTokens: 2048,
+    responseMimeType: "application/json",
+  };
+  if (model.includes("gemini-3")) {
+    genConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
+  }
+
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -890,18 +901,17 @@ async function callGeminiJson<T>(systemPrompt: string, userPrompt: string): Prom
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 400,
-          responseMimeType: "application/json",
-        },
+        generationConfig: genConfig,
       }),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
     };
-    const raw = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+    const raw = (data.candidates?.[0]?.content?.parts ?? [])
+      .filter((p) => !p.thought)
+      .map((p) => p.text ?? "")
+      .join("");
     if (!raw) return null;
     return JSON.parse(raw) as T;
   } catch {
@@ -966,7 +976,7 @@ export default async (req: Request, _context: Context): Promise<Response> => {
   // ── Merchants ──────────────────────────────────────────────────────────────
   if (method === "GET" && path === "/merchants/active") {
     const geminiConfigured = Boolean(Netlify.env.get("GEMINI_API_KEY"));
-    const geminiModel = Netlify.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
+    const geminiModel = Netlify.env.get("GEMINI_MODEL") || "gemini-3-flash-preview";
     const groqConfigured = Boolean(Netlify.env.get("GROQ_API_KEY"));
     const aiEngine = geminiConfigured
       ? `Gemini (${geminiModel})`

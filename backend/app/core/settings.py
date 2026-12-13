@@ -19,9 +19,9 @@ class Settings(BaseSettings):
     # ── Security ──────────────────────────────────────────────────────────────
     SECRET_KEY: str = "dev-secret-change-in-production"
 
-    # ── Gemini AI Studio (Primary Orchestrator) ───────────────────────────────
+    # ── Gemini AI Studio / Vertex Express (Primary Orchestrator) ───────────────
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3-flash-preview"
 
     # ── Groq AI (Secondary Fallback) ──────────────────────────────────────────
     GROQ_API_KEY: str = ""

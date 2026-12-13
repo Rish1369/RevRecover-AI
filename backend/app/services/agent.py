@@ -468,19 +468,26 @@ async def _execute_tool(
 
 
 async def _call_gemini(system_prompt: str, user_message: str) -> tuple[str, int, int]:
-    """Call Google Gemini AI Studio REST API with strict JSON response."""
-    model = settings.GEMINI_MODEL or "gemini-2.5-flash"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    """Call Google Gemini (Vertex AI Express for AQ. keys, or AI Studio) with strict JSON response."""
+    model = settings.GEMINI_MODEL or "gemini-3-flash-preview"
+    if settings.GEMINI_API_KEY.startswith("AQ."):
+        url = f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:generateContent"
+    else:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    gen_cfg: dict[str, Any] = {
+        "temperature": 0.1,
+        "maxOutputTokens": 2048,
+        "responseMimeType": "application/json",
+    }
+    if "gemini-3" in model:
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_message}]}],
-        "generationConfig": {
-            "temperature": 0.1,
-            "maxOutputTokens": 512,
-            "responseMimeType": "application/json",
-        },
+        "generationConfig": gen_cfg,
     }
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=25.0) as client:
         resp = await client.post(
             url,
             params={"key": settings.GEMINI_API_KEY},
@@ -493,7 +500,7 @@ async def _call_gemini(system_prompt: str, user_message: str) -> tuple[str, int,
     text = ""
     if candidates:
         parts = candidates[0].get("content", {}).get("parts") or []
-        text = "".join(p.get("text", "") for p in parts)
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
     usage = data.get("usageMetadata") or {}
     in_tok = int(usage.get("promptTokenCount") or 0)
     out_tok = int(usage.get("candidatesTokenCount") or 0)
@@ -541,18 +548,15 @@ async def _call_groq(system_prompt: str, user_message: str) -> tuple[str, int, i
 
 
 def _parse_tool_response(raw: str) -> tuple[str, dict, str]:
-    try:
-        data = json.loads(raw)
-        tool_name = str(data.get("tool", "")).strip()
-        args = data.get("args", {})
-        reasoning = str(data.get("reasoning", ""))
-        if tool_name not in ALLOWED_TOOLS:
-            return "escalate_to_human", {"reason": f"Unknown tool: {tool_name}"}, reasoning
-        if not isinstance(args, dict):
-            args = {}
-        return tool_name, args, reasoning
-    except (json.JSONDecodeError, TypeError, AttributeError) as exc:
-        return "escalate_to_human", {"reason": f"Agent JSON parse error: {exc}"}, raw[:200]
+    data = json.loads(raw)
+    tool_name = str(data.get("tool", "")).strip()
+    args = data.get("args", {})
+    reasoning = str(data.get("reasoning", ""))
+    if tool_name not in ALLOWED_TOOLS:
+        raise ValueError(f"Unknown tool '{tool_name}' returned by LLM")
+    if not isinstance(args, dict):
+        args = {}
+    return tool_name, args, reasoning
 
 
 async def _apply_policy_and_execute(

@@ -317,25 +317,32 @@ async def analyze_customer_utterance(
         try:
             import httpx
 
-            model = settings.GEMINI_MODEL or "gemini-2.5-flash"
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            model = settings.GEMINI_MODEL or "gemini-3-flash-preview"
+            if settings.GEMINI_API_KEY.startswith("AQ."):
+                url = f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:generateContent"
+            else:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            gen_cfg: dict[str, Any] = {
+                "temperature": 0.2,
+                "maxOutputTokens": 1024,
+                "responseMimeType": "application/json",
+            }
+            if "gemini-3" in model:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+
+            async with httpx.AsyncClient(timeout=20.0) as client:
                 resp = await client.post(
                     url,
                     params={"key": settings.GEMINI_API_KEY},
                     json={
                         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": {
-                            "temperature": 0.2,
-                            "maxOutputTokens": 260,
-                            "responseMimeType": "application/json",
-                        },
+                        "generationConfig": gen_cfg,
                     },
                 )
                 resp.raise_for_status()
                 data = resp.json()
             parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
-            raw = "".join(p.get("text", "") for p in parts)
+            raw = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             parsed = json.loads(raw or "{}")
             if parsed.get("reply_text") and parsed.get("recommended_skill"):
                 return parsed
