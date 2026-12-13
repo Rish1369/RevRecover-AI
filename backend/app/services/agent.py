@@ -20,6 +20,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from groq import APIError, Groq, RateLimitError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -466,6 +467,39 @@ async def _execute_tool(
     raise ValueError(f"Unknown skill: {tool_name}")
 
 
+async def _call_gemini(system_prompt: str, user_message: str) -> tuple[str, int, int]:
+    """Call Google Gemini AI Studio REST API with strict JSON response."""
+    model = settings.GEMINI_MODEL or "gemini-2.5-flash"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_message}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 512,
+            "responseMimeType": "application/json",
+        },
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            url,
+            params={"key": settings.GEMINI_API_KEY},
+            json=payload,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+    candidates = data.get("candidates") or []
+    text = ""
+    if candidates:
+        parts = candidates[0].get("content", {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in parts)
+    usage = data.get("usageMetadata") or {}
+    in_tok = int(usage.get("promptTokenCount") or 0)
+    out_tok = int(usage.get("candidatesTokenCount") or 0)
+    return text, in_tok, out_tok
+
+
 def _call_groq_sync(
     system_prompt: str,
     user_message: str,
@@ -608,33 +642,45 @@ async def run_agent(
     """Run one iteration of the autonomous agent loop for `risk_case`."""
     policies = await _load_policies(session, merchant.id)
 
-    tool_name: str
-    tool_input: dict[str, Any]
-    reasoning: str
+    tool_name: str | None = None
+    tool_input: dict[str, Any] = {}
+    reasoning = ""
 
-    if _client is not None:
+    system_prompt = _build_system_prompt(merchant, policies)
+    user_message = (
+        f"RISK CASE:\n"
+        f"  ID: {risk_case.id}\n"
+        f"  Source: {risk_case.source_type} ({risk_case.source_id})\n"
+        f"  Amount: {format_rupees(risk_case.amount_paise)}\n"
+        f"  Diagnosis: {risk_case.diagnosis_code} ({(risk_case.diagnosis_confidence or 0):.0%})\n"
+        f"  Status: {risk_case.status} | Attempts: {risk_case.attempts_count}\n"
+        f"CUSTOMER:\n"
+        f"  Name: {customer.name if customer else 'unknown'}\n"
+        f"  Email: {customer.email if customer else 'unknown'}\n"
+        f"  Phone: {customer.phone if customer else 'unknown'}\n"
+        "Choose ONE skill. Respond with ONLY the JSON object."
+    )
+
+    # 1. Primary orchestrator: Google Gemini AI Studio
+    if settings.GEMINI_API_KEY:
         try:
-            system_prompt = _build_system_prompt(merchant, policies)
-            user_message = (
-                f"RISK CASE:\n"
-                f"  ID: {risk_case.id}\n"
-                f"  Source: {risk_case.source_type} ({risk_case.source_id})\n"
-                f"  Amount: {format_rupees(risk_case.amount_paise)}\n"
-                f"  Diagnosis: {risk_case.diagnosis_code} ({(risk_case.diagnosis_confidence or 0):.0%})\n"
-                f"  Status: {risk_case.status} | Attempts: {risk_case.attempts_count}\n"
-                f"CUSTOMER:\n"
-                f"  Name: {customer.name if customer else 'unknown'}\n"
-                f"  Email: {customer.email if customer else 'unknown'}\n"
-                f"  Phone: {customer.phone if customer else 'unknown'}\n"
-                "Choose ONE skill. Respond with ONLY the JSON object."
-            )
+            raw_text, in_tok, out_tok = await _call_gemini(system_prompt, user_message)
+            await _update_usage(session, merchant.id, in_tok, out_tok)
+            tool_name, tool_input, reasoning = _parse_tool_response(raw_text)
+        except Exception as exc:
+            logger.warning("Gemini orchestrator error (%s); trying fallback.", exc)
+
+    # 2. Secondary fallback: Groq
+    if tool_name is None and _client is not None:
+        try:
             raw_text, in_tok, out_tok = await _call_groq(system_prompt, user_message)
             await _update_usage(session, merchant.id, in_tok, out_tok)
             tool_name, tool_input, reasoning = _parse_tool_response(raw_text)
         except Exception as exc:
             logger.warning("Groq planner error (%s); falling back to deterministic planner.", exc)
-            tool_name, tool_input, reasoning = _plan_deterministic_action(risk_case, customer, policies)
-    else:
+
+    # 3. Deterministic Playbook Planner fallback
+    if tool_name is None:
         tool_name, tool_input, reasoning = _plan_deterministic_action(risk_case, customer, policies)
         await _update_usage(session, merchant.id, 380, 95)
 

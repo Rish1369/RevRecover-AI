@@ -25,11 +25,18 @@ async def get_active_merchant(session: AsyncSession = Depends(get_db)):
         merchant = await session.get(Merchant, merchant_id)
 
     assert merchant is not None
+    if settings.GEMINI_API_KEY:
+        ai_engine = f"Gemini ({settings.GEMINI_MODEL})"
+    elif settings.GROQ_API_KEY:
+        ai_engine = f"Groq ({settings.GROQ_MODEL})"
+    else:
+        ai_engine = "Local Policy Planner (Demo)"
+
     return {
         "merchant_id": str(merchant.id),
         "name": merchant.name,
         "mode": merchant.mode,
         "demo_mode": settings.DEMO_MODE,
-        "ai_engine": f"Groq ({settings.GROQ_MODEL})" if settings.GROQ_API_KEY else "Local Policy Planner (Demo)",
+        "ai_engine": ai_engine,
         "voice_engine": "Microsoft Edge Neural TTS (Free)",
     }

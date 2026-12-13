@@ -878,6 +878,73 @@ function analyzeUtterance(utterance: string, customerName: string | null, amount
 
 // ── HTTP Router ──────────────────────────────────────────────────────────────
 
+async function callGeminiJson<T>(systemPrompt: string, userPrompt: string): Promise<T | null> {
+  const apiKey = Netlify.env.get("GEMINI_API_KEY");
+  if (!apiKey) return null;
+  const model = Netlify.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 400,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const raw = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function planActionWithGeminiOrFallback(
+  state: DemoState,
+  riskCase: RiskCase,
+): Promise<{ skillId: string; args: Record<string, unknown>; reasoning: string }> {
+  const playbook = (getPolicyVal(state, "diagnosis_playbook", DEFAULT_PLAYBOOK) as Record<string, string[]>) || DEFAULT_PLAYBOOK;
+  const diag = riskCase.diagnosis_code ?? "_default";
+  const candidates = playbook[diag] ?? playbook._default;
+
+  const sysPrompt =
+    `You are the main revenue recovery orchestrator for ${state.merchant.name}. ` +
+    `Pick ONE skill ID from [${SKILL_REGISTRY.map((s) => s.id).join(", ")}] and return ONLY JSON ` +
+    `{"tool": string, "args": object, "reasoning": string}.`;
+  const userPrompt =
+    `Case ${riskCase.id}: source=${riskCase.source_type}, amount=${formatINR(riskCase.amount_paise)}, ` +
+    `diagnosis=${diag}, attempts=${riskCase.attempts_count}, allowed_for_diagnosis=${candidates.join(", ")}.`;
+
+  const llm = await callGeminiJson<{ tool?: string; args?: Record<string, unknown>; reasoning?: string }>(
+    sysPrompt,
+    userPrompt,
+  );
+  if (llm?.tool && SKILL_REGISTRY.some((s) => s.id === llm.tool)) {
+    return {
+      skillId: llm.tool,
+      args: { ...defaultArgsForSkill(state, llm.tool, riskCase), ...(llm.args ?? {}) },
+      reasoning: llm.reasoning || `Gemini selected '${llm.tool.replace(/_/g, " ")}' for ${diag.replace(/_/g, " ")}.`,
+    };
+  }
+
+  const skillId = candidates[Math.min(riskCase.attempts_count, candidates.length - 1)] ?? "escalate_to_human";
+  return {
+    skillId,
+    args: defaultArgsForSkill(state, skillId, riskCase),
+    reasoning: `Selected '${skillId.replace(/_/g, " ")}' for ${diag.replace(/_/g, " ")} (attempt #${riskCase.attempts_count + 1}).`,
+  };
+}
+
 function jsonResponse(data: unknown, status = 200): Response {
   return Response.json(data, {
     status,
@@ -898,13 +965,20 @@ export default async (req: Request, _context: Context): Promise<Response> => {
 
   // ── Merchants ──────────────────────────────────────────────────────────────
   if (method === "GET" && path === "/merchants/active") {
+    const geminiConfigured = Boolean(Netlify.env.get("GEMINI_API_KEY"));
+    const geminiModel = Netlify.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
     const groqConfigured = Boolean(Netlify.env.get("GROQ_API_KEY"));
+    const aiEngine = geminiConfigured
+      ? `Gemini (${geminiModel})`
+      : groqConfigured
+        ? "Groq (Llama 3.3)"
+        : "Local Policy Planner (Netlify)";
     return jsonResponse({
       merchant_id: state.merchant.merchant_id,
       name: state.merchant.name,
       mode: state.merchant.mode,
       demo_mode: true,
-      ai_engine: groqConfigured ? "Groq (Llama 3.3)" : "Local Policy Planner (Netlify)",
+      ai_engine: aiEngine,
       voice_engine: "Web Speech Neural Voice (Hosted)",
     });
   }
@@ -1044,11 +1118,8 @@ export default async (req: Request, _context: Context): Promise<Response> => {
 
     let action: AgentAction | null = null;
     if (body.auto_run_agent !== false) {
-      const playbook = (getPolicyVal(state, "diagnosis_playbook", DEFAULT_PLAYBOOK) as Record<string, string[]>) || DEFAULT_PLAYBOOK;
-      const candidates = playbook[diag.code] ?? playbook._default;
-      const skillId = candidates[0] ?? "create_payment_link";
-      const args = defaultArgsForSkill(state, skillId, newCase);
-      action = checkPolicyAndExecute(state, newCase, customer, skillId, args, "agent", `Selected ${skillId.replace(/_/g, " ")} for ${diag.code}.`);
+      const planned = await planActionWithGeminiOrFallback(state, newCase);
+      action = checkPolicyAndExecute(state, newCase, customer, planned.skillId, planned.args, "agent", planned.reasoning);
     }
     await saveState(state);
     return jsonResponse({ case: newCase, action });
@@ -1065,18 +1136,15 @@ export default async (req: Request, _context: Context): Promise<Response> => {
     const c = state.cases.find((x) => x.id === runAgentMatch[1]);
     if (!c) return jsonResponse({ detail: "Case not found" }, 404);
     const customer = state.customers.find((cu) => cu.id === c.customer_id);
-    const playbook = (getPolicyVal(state, "diagnosis_playbook", DEFAULT_PLAYBOOK) as Record<string, string[]>) || DEFAULT_PLAYBOOK;
-    const candidates = playbook[c.diagnosis_code ?? "_default"] ?? playbook._default;
-    const skillId = candidates[Math.min(c.attempts_count, candidates.length - 1)] ?? "escalate_to_human";
-    const args = defaultArgsForSkill(state, skillId, c);
+    const planned = await planActionWithGeminiOrFallback(state, c);
     const action = checkPolicyAndExecute(
       state,
       c,
       customer,
-      skillId,
-      args,
+      planned.skillId,
+      planned.args,
       "agent",
-      `Selected '${skillId.replace(/_/g, " ")}' for ${(c.diagnosis_code ?? "case").replace(/_/g, " ")} (attempt #${c.attempts_count + 1}).`,
+      planned.reasoning,
     );
     await saveState(state);
     return jsonResponse({ case: c, action });
@@ -1216,7 +1284,27 @@ export default async (req: Request, _context: Context): Promise<Response> => {
     if (!c) return jsonResponse({ detail: "Risk case not found" }, 404);
     const customer = state.customers.find((cu) => cu.id === c.customer_id);
     const persona = body.persona ?? "en-IN-NeerjaNeural";
-    const analysis = analyzeUtterance(body.utterance, c.customer_name, c.amount_paise, persona);
+    const llmTurn = await callGeminiJson<{
+      intent?: string;
+      sentiment?: string;
+      reply_text?: string;
+      recommended_skill?: string;
+      skill_args?: Record<string, unknown>;
+    }>(
+      "You are an Indian fintech voice recovery orchestrator. Respond ONLY with JSON: {intent, sentiment, reply_text, recommended_skill, skill_args}.",
+      `Customer: ${c.customer_name ?? "Customer"}, Amount: ${formatINR(c.amount_paise)}, Diagnosis: ${c.diagnosis_code ?? "payment_failure"}. Customer said: ${JSON.stringify(body.utterance)}. Allowed skills: generate_upi_qr_intent, send_whatsapp_nudges, log_promise_to_pay, offer_discount_link, switch_payment_rail, pause_subscription_grace, schedule_smart_retry, escalate_to_human, dnc_opt_out.`,
+    );
+    const fallbackTurn = analyzeUtterance(body.utterance, c.customer_name, c.amount_paise, persona);
+    const analysis =
+      llmTurn?.reply_text && llmTurn?.recommended_skill
+        ? {
+            intent: llmTurn.intent ?? fallbackTurn.intent,
+            sentiment: llmTurn.sentiment ?? fallbackTurn.sentiment,
+            reply_text: llmTurn.reply_text,
+            recommended_skill: llmTurn.recommended_skill,
+            skill_args: llmTurn.skill_args ?? fallbackTurn.skill_args,
+          }
+        : fallbackTurn;
     let actionResult: Record<string, unknown> = {};
 
     if (analysis.recommended_skill === "dnc_opt_out") {

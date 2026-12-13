@@ -19,7 +19,11 @@ class Settings(BaseSettings):
     # ── Security ──────────────────────────────────────────────────────────────
     SECRET_KEY: str = "dev-secret-change-in-production"
 
-    # ── Groq AI ─────────────────────────────────────────────────────────────
+    # ── Gemini AI Studio (Primary Orchestrator) ───────────────────────────────
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+
+    # ── Groq AI (Secondary Fallback) ──────────────────────────────────────────
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
 

@@ -299,24 +299,54 @@ async def analyze_customer_utterance(
     persona: str,
 ) -> dict[str, Any]:
     """
-    Use Groq LLM when configured for natural conversational reply + skill selection,
+    Use Gemini AI Studio (primary) or Groq (secondary) for natural spoken reply + skill selection,
     with seamless fallback to deterministic English/Hinglish intent routing.
     """
+    prompt = (
+        f"You are an Indian fintech voice recovery agent. Customer: {customer_name or 'Customer'}, "
+        f"Amount: {format_rupees(amount_paise)}, Diagnosis: {diagnosis_code or 'payment_failure'}.\n"
+        f"Customer just said: {utterance!r}\n"
+        "Respond ONLY with JSON containing:\n"
+        '{"intent": str, "sentiment": str, "reply_text": str (2 concise natural spoken sentences), '
+        '"recommended_skill": one of ["generate_upi_qr_intent","send_whatsapp_nudges","log_promise_to_pay",'
+        '"offer_discount_link","switch_payment_rail","pause_subscription_grace","schedule_smart_retry",'
+        '"escalate_to_human","dnc_opt_out"], "skill_args": dict}'
+    )
+
+    if settings.GEMINI_API_KEY:
+        try:
+            import httpx
+
+            model = settings.GEMINI_MODEL or "gemini-2.5-flash"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    url,
+                    params={"key": settings.GEMINI_API_KEY},
+                    json={
+                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.2,
+                            "maxOutputTokens": 260,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+            raw = "".join(p.get("text", "") for p in parts)
+            parsed = json.loads(raw or "{}")
+            if parsed.get("reply_text") and parsed.get("recommended_skill"):
+                return parsed
+        except Exception as exc:
+            logger.warning("Gemini voice turn fallback triggered: %s", exc)
+
     if settings.GROQ_API_KEY:
         try:
             from groq import Groq
 
             client = Groq(api_key=settings.GROQ_API_KEY)
-            prompt = (
-                f"You are an Indian fintech voice recovery agent. Customer: {customer_name or 'Customer'}, "
-                f"Amount: {format_rupees(amount_paise)}, Diagnosis: {diagnosis_code or 'payment_failure'}.\n"
-                f"Customer just said: {utterance!r}\n"
-                "Respond ONLY with JSON containing:\n"
-                '{"intent": str, "sentiment": str, "reply_text": str (2 concise natural spoken sentences), '
-                '"recommended_skill": one of ["generate_upi_qr_intent","send_whatsapp_nudges","log_promise_to_pay",'
-                '"offer_discount_link","switch_payment_rail","pause_subscription_grace","schedule_smart_retry",'
-                '"escalate_to_human","dnc_opt_out"], "skill_args": dict}'
-            )
             resp = client.chat.completions.create(
                 model=settings.GROQ_MODEL,
                 messages=[{"role": "user", "content": prompt}],
