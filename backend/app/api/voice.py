@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db, set_rls_context
 from app.models.customer import Customer
 from app.models.merchant import Merchant
+from app.models.policy import Policy
 from app.models.risk_case import RiskCase
 from app.services.agent import execute_specific_skill
 from app.services.audit import append_audit
@@ -39,6 +40,11 @@ class StartCallRequest(BaseModel):
     tone: str = Field(default="empathetic")
 
 
+class VoiceHistoryTurn(BaseModel):
+    role: str = Field(..., max_length=20)
+    text: str = Field(..., max_length=1000)
+
+
 class RespondCallRequest(BaseModel):
     merchant_id: uuid.UUID
     case_id: uuid.UUID
@@ -46,6 +52,7 @@ class RespondCallRequest(BaseModel):
     utterance: str = Field(..., min_length=1, max_length=1000)
     persona: str = Field(default="en-IN-NeerjaNeural")
     tone: str = Field(default="empathetic")
+    history: list[VoiceHistoryTurn] = Field(default_factory=list)
 
 
 class SpeakPreviewRequest(BaseModel):
@@ -178,12 +185,31 @@ async def respond_voice_turn(
         else None
     )
 
+    policy_row = (
+        await session.execute(
+            select(Policy).where(
+                Policy.merchant_id == body.merchant_id,
+                Policy.key == "max_discount_pct",
+            )
+        )
+    ).scalar_one_or_none()
+    max_discount_pct = 15.0
+    if policy_row and isinstance(policy_row.value, dict):
+        try:
+            max_discount_pct = float(policy_row.value.get("v", 15.0))
+        except (TypeError, ValueError):
+            max_discount_pct = 15.0
+
     analysis = await analyze_customer_utterance(
         utterance=body.utterance,
         customer_name=customer.name if customer else None,
         amount_paise=risk_case.amount_paise,
         diagnosis_code=risk_case.diagnosis_code,
         persona=body.persona,
+        history=[{"role": h.role, "text": h.text} for h in body.history[-8:]],
+        merchant_name=merchant.name,
+        tone=body.tone,
+        max_discount_pct=max_discount_pct,
     )
 
     recommended_skill: str = analysis.get("recommended_skill", "generate_upi_qr_intent")
@@ -195,7 +221,17 @@ async def respond_voice_turn(
     action_result: dict[str, Any] = {}
     triggered_skill = recommended_skill
 
-    if recommended_skill == "dnc_opt_out":
+    if recommended_skill == "none":
+        await append_audit(
+            session,
+            body.merchant_id,
+            actor="voice_agent",
+            action="voice.turn.completed",
+            target_id=str(risk_case.id),
+            detail=f"Conversational closing (intent={detected_intent}): {reply_text[:180]}",
+        )
+        action_result = {"status": "conversation_closed", "note": "No additional skill required"}
+    elif recommended_skill == "dnc_opt_out":
         if customer:
             customer.do_not_contact = True
         risk_case.status = "closed_unrecovered"

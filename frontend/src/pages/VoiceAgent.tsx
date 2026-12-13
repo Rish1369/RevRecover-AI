@@ -146,6 +146,7 @@ export default function VoiceAgent() {
     setBusy(true)
     setError(null)
 
+    const recentHistory = transcript.slice(-8).map((t) => ({ role: t.role, text: t.text }))
     const customerTurn: TranscriptTurn = {
       id: `${Date.now()}-cust`,
       role: 'customer',
@@ -161,6 +162,7 @@ export default function VoiceAgent() {
         utterance: trimmed,
         persona,
         tone,
+        history: recentHistory,
       })
       setCaseStatus(res.case_status)
       const agentTurn: TranscriptTurn = {
@@ -385,7 +387,7 @@ export default function VoiceAgent() {
                       {turn.intent ? ` (intent: ${turn.intent}, ${turn.sentiment})` : ''}
                     </div>
                     <div>{turn.text}</div>
-                    {turn.skill && (
+                    {turn.skill && turn.skill !== 'none' && (
                       <div className="mono-figure cell-muted" style={{ marginTop: 'var(--space-xs)' }}>
                         Skill triggered: {turn.skill}
                       </div>

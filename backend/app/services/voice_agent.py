@@ -59,6 +59,34 @@ VOICE_PERSONAS = [
 
 PERSONA_MAP = {p["id"]: p for p in VOICE_PERSONAS}
 
+ALLOWED_VOICE_SKILLS = {
+    "generate_upi_qr_intent",
+    "send_whatsapp_nudges",
+    "log_promise_to_pay",
+    "offer_discount_link",
+    "offer_payment_plan",
+    "switch_payment_rail",
+    "pause_subscription_grace",
+    "schedule_smart_retry",
+    "escalate_to_human",
+    "dnc_opt_out",
+    "none",
+}
+
+FORBIDDEN_VOICE_PHRASES = (
+    "penalty",
+    "penalties",
+    "पेनल्टी",
+    "जुर्माना",
+    "legal action",
+    "court",
+    "cibil",
+    "credit score",
+    "police",
+    "arrest",
+    "blacklist",
+)
+
 TONE_PROFILES = {
     "empathetic": {"label": "Empathetic", "rate": "-4%", "pitch": "+0Hz"},
     "plain": {"label": "Plain", "rate": "+0%", "pitch": "+0Hz"},
@@ -363,26 +391,133 @@ def analyze_customer_utterance_deterministic(
     }
 
 
+def enforce_voice_guardrails(
+    parsed: dict[str, Any],
+    *,
+    amount_paise: int | None,
+    max_discount_pct: float = 15.0,
+    customer_name: str | None = None,
+    persona: str = "en-IN-NeerjaNeural",
+) -> dict[str, Any]:
+    """Clamp voice LLM skill proposals to merchant policy bounds and strip prohibited threats."""
+    out = dict(parsed)
+    skill = str(out.get("recommended_skill") or "generate_upi_qr_intent").strip()
+    if skill not in ALLOWED_VOICE_SKILLS:
+        skill = "generate_upi_qr_intent"
+    out["recommended_skill"] = skill
+
+    args = out.get("skill_args")
+    skill_args: dict[str, Any] = dict(args) if isinstance(args, dict) else {}
+    total_paise = int(amount_paise or 249900)
+
+    if skill == "offer_discount_link":
+        try:
+            raw_pct = float(skill_args.get("discount_pct", min(10.0, max_discount_pct)))
+        except (TypeError, ValueError):
+            raw_pct = min(10.0, max_discount_pct)
+        skill_args["discount_pct"] = max(1.0, min(float(max_discount_pct), raw_pct))
+        skill_args.setdefault("original_amount_paise", total_paise)
+    elif skill == "offer_payment_plan":
+        try:
+            raw_inst = int(skill_args.get("installments", 2))
+        except (TypeError, ValueError):
+            raw_inst = 2
+        skill_args["installments"] = max(2, min(6, raw_inst))
+    elif skill == "log_promise_to_pay":
+        raw_promised = skill_args.get("promised_amount_paise")
+        try:
+            promised_amt = int(raw_promised) if raw_promised is not None else total_paise
+        except (TypeError, ValueError):
+            promised_amt = total_paise
+        skill_args["promised_amount_paise"] = max(100, min(total_paise, promised_amt))
+        if not skill_args.get("promised_date"):
+            skill_args["promised_date"] = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
+    elif skill in {"generate_upi_qr_intent", "create_payment_link"}:
+        skill_args["amount_paise"] = total_paise
+
+    out["skill_args"] = skill_args
+
+    reply = str(out.get("reply_text") or "").strip()
+    if any(phrase in reply.lower() for phrase in FORBIDDEN_VOICE_PHRASES):
+        first = (customer_name or "there").split()[0]
+        amt_str = format_rupees(total_paise)
+        is_hindi = persona.startswith("hi-IN")
+        if skill == "log_promise_to_pay":
+            out["reply_text"] = (
+                f"Bilkul {first} ji, maine aapki {amt_str} payment ki date note kar li hai aur tab tak koi automated reminder nahi aayega."
+                if is_hindi
+                else f"Of course, {first}. I've noted your payment date for {amt_str} and paused automated reminders until then."
+            )
+        elif skill == "offer_payment_plan":
+            out["reply_text"] = (
+                f"Samajh sakta hoon {first} ji. Aap {amt_str} ko 2 easy zero-interest installments mein split kar sakte hain, kya main approval ke liye submit kar doon?"
+                if is_hindi
+                else f"I understand, {first}. We can split {amt_str} into 2 zero-interest monthly installments—shall I submit that plan for you?"
+            )
+        elif skill == "none":
+            out["reply_text"] = (
+                f"Dhanyavaad {first} ji, aapka din shubh ho."
+                if is_hindi
+                else f"Thank you, {first}. Wishing you a great day ahead."
+            )
+        else:
+            out["reply_text"] = (
+                f"Bilkul {first} ji, maine aapke {amt_str} payment ke liye ek secure 1-tap UPI link bhej diya hai."
+                if is_hindi
+                else f"Certainly, {first}. I've queued a secure one-tap UPI payment link for {amt_str} with zero extra fees."
+            )
+        out["guardrail_triggered"] = True
+
+    return out
+
+
 async def analyze_customer_utterance(
     utterance: str,
     customer_name: str | None,
     amount_paise: int | None,
     diagnosis_code: str | None,
     persona: str,
+    *,
+    history: list[dict[str, str]] | None = None,
+    merchant_name: str = "Kinetix Cloud India",
+    tone: str = "empathetic",
+    max_discount_pct: float = 15.0,
 ) -> dict[str, Any]:
     """
-    Use Gemini AI Studio (primary) or Groq (secondary) for natural spoken reply + skill selection,
-    with seamless fallback to deterministic English/Hinglish intent routing.
+    Use Gemini (primary) or Groq (secondary) for natural spoken reply + skill selection
+    with strict compliance guardrails and recent call memory, falling back deterministically.
     """
+    history_lines = []
+    for turn in (history or [])[-8:]:
+        role = "Agent" if turn.get("role") == "agent" else "Customer"
+        txt = str(turn.get("text") or "").strip()
+        if txt:
+            history_lines.append(f"{role}: {txt}")
+    history_block = "\n".join(history_lines) if history_lines else "(Call just started)"
+
+    today_iso = datetime.now(timezone.utc).date().isoformat()
     prompt = (
-        f"You are an Indian fintech voice recovery agent. Customer: {customer_name or 'Customer'}, "
-        f"Amount: {format_rupees(amount_paise)}, Diagnosis: {diagnosis_code or 'payment_failure'}.\n"
-        f"Customer just said: {utterance!r}\n"
-        "Respond ONLY with JSON containing:\n"
-        '{"intent": str, "sentiment": str, "reply_text": str (2 concise natural spoken sentences), '
+        f"You are a polite, compliant Indian fintech voice recovery specialist for {merchant_name} (tone: {tone}).\n"
+        f"Customer: {customer_name or 'Customer'} | Pending amount: {format_rupees(amount_paise)} ({amount_paise or 249900} paise) | "
+        f"Diagnosis: {diagnosis_code or 'payment_failure'} | Today UTC date: {today_iso}.\n\n"
+        f"RECENT CALL TRANSCRIPT:\n{history_block}\n\n"
+        f"CUSTOMER JUST SAID:\n{utterance!r}\n\n"
+        "STRICT GUARDRAILS (MUST FOLLOW):\n"
+        "1. NEVER threaten or mention penalties, late fees, legal action, court, CIBIL/credit score impact, or service termination.\n"
+        f"2. NEVER invent unapproved partial/half-payment demands or discounts exceeding {max_discount_pct}%.\n"
+        "3. Map your offer cleanly to ONE allowed skill:\n"
+        "   - Future date / next month / payday -> 'log_promise_to_pay' (include promised_date YYYY-MM-DD & promised_amount_paise) or 'schedule_smart_retry'.\n"
+        "   - Request to split payments -> 'offer_payment_plan' (installments 2 or 3, 0% interest, subject to operator approval).\n"
+        f"   - Discount request -> 'offer_discount_link' (discount_pct <= {max_discount_pct}, original_amount_paise).\n"
+        "   - Stop calling / opt-out -> 'dnc_opt_out'.\n"
+        "   - Thank you / ok / goodbye AFTER a payment link, promise, or plan was ALREADY confirmed above -> 'none' with a warm 1-sentence closing.\n"
+        "4. Spoken rupee amounts in reply_text MUST match skill_args.\n"
+        "5. Keep reply_text to 1-2 natural spoken sentences in the customer's language.\n\n"
+        "Respond ONLY with JSON:\n"
+        '{"intent": str, "sentiment": str, "reply_text": str, '
         '"recommended_skill": one of ["generate_upi_qr_intent","send_whatsapp_nudges","log_promise_to_pay",'
-        '"offer_discount_link","switch_payment_rail","pause_subscription_grace","schedule_smart_retry",'
-        '"escalate_to_human","dnc_opt_out"], "skill_args": dict}'
+        '"offer_discount_link","offer_payment_plan","switch_payment_rail","pause_subscription_grace","schedule_smart_retry",'
+        '"escalate_to_human","dnc_opt_out","none"], "skill_args": dict}'
     )
 
     if settings.GEMINI_API_KEY:
@@ -417,7 +552,13 @@ async def analyze_customer_utterance(
             raw = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             parsed = json.loads(raw or "{}")
             if parsed.get("reply_text") and parsed.get("recommended_skill"):
-                return parsed
+                return enforce_voice_guardrails(
+                    parsed,
+                    amount_paise=amount_paise,
+                    max_discount_pct=max_discount_pct,
+                    customer_name=customer_name,
+                    persona=persona,
+                )
         except Exception as exc:
             logger.warning("Gemini voice turn fallback triggered: %s", exc)
 
@@ -435,7 +576,13 @@ async def analyze_customer_utterance(
             )
             parsed = json.loads(resp.choices[0].message.content or "{}")
             if parsed.get("reply_text") and parsed.get("recommended_skill"):
-                return parsed
+                return enforce_voice_guardrails(
+                    parsed,
+                    amount_paise=amount_paise,
+                    max_discount_pct=max_discount_pct,
+                    customer_name=customer_name,
+                    persona=persona,
+                )
         except Exception as exc:
             logger.warning("Groq voice turn fallback triggered: %s", exc)
 

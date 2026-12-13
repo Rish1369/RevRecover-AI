@@ -15,6 +15,7 @@ from app.services.voice_agent import (
     VOICE_PERSONAS,
     analyze_customer_utterance_deterministic,
     build_opening_script,
+    enforce_voice_guardrails,
 )
 
 
@@ -63,6 +64,52 @@ def test_voice_personas_and_intent_routing():
         "Please stop calling me", "Aarav Mehta", 1499900, "en-IN-NeerjaNeural"
     )
     assert dnc_turn["recommended_skill"] == "dnc_opt_out"
+
+
+def test_voice_guardrails_block_penalties_and_clamp_discount():
+    threat = enforce_voice_guardrails(
+        {
+            "intent": "request_extension",
+            "sentiment": "neutral",
+            "reply_text": "नेहा जी, देरी पर पेनल्टी लग सकती है इसलिए आज ही भुगतान करें।",
+            "recommended_skill": "log_promise_to_pay",
+            "skill_args": {"promised_amount_paise": 9999999},
+        },
+        amount_paise=1499900,
+        max_discount_pct=15.0,
+        customer_name="Neha Kapoor",
+        persona="hi-IN-MadhurNeural",
+    )
+    assert threat.get("guardrail_triggered") is True
+    assert "पेनल्टी" not in threat["reply_text"]
+    assert threat["skill_args"]["promised_amount_paise"] == 1499900
+
+    clamped = enforce_voice_guardrails(
+        {
+            "intent": "discount_request",
+            "sentiment": "hesitant",
+            "reply_text": "Sure, here is a courtesy link.",
+            "recommended_skill": "offer_discount_link",
+            "skill_args": {"discount_pct": 50},
+        },
+        amount_paise=1499900,
+        max_discount_pct=15.0,
+        customer_name="Neha Kapoor",
+        persona="en-IN-NeerjaNeural",
+    )
+    assert clamped["skill_args"]["discount_pct"] == 15.0
+
+    closed = enforce_voice_guardrails(
+        {
+            "intent": "closing",
+            "sentiment": "positive",
+            "reply_text": "Thank you, Neha. Have a great day!",
+            "recommended_skill": "none",
+            "skill_args": {},
+        },
+        amount_paise=1499900,
+    )
+    assert closed["recommended_skill"] == "none"
 
 
 @pytest.mark.asyncio

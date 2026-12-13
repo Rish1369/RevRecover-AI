@@ -278,6 +278,7 @@ export const api = {
       utterance: string
       persona: string
       tone: string
+      history?: Array<{ role: 'agent' | 'customer'; text: string }>
     }) =>
       req<VoiceRespondResponse>('/voice/respond', {
         method: 'POST',
