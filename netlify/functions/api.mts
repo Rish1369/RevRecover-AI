@@ -722,7 +722,29 @@ function checkPolicyAndExecute(
   } else if (skillId === "send_recovery_email" || skillId === "send_recovery_sms") {
     output = { status: "dispatched", channel: skillId, payload: inputJson };
   } else if (skillId === "schedule_smart_retry") {
-    output = { job_id: `retry_${crypto.randomUUID().slice(0, 8)}`, retry_window: inputJson.retry_window ?? "tomorrow_10am_ist", scheduled_for_utc: new Date(Date.now() + 14 * 3600_000).toISOString(), status: "scheduled" };
+    const win = String(inputJson.retry_window ?? "tomorrow_10am_ist");
+    const lower = win.toLowerCase();
+    const istOffsetMs = 330 * 60_000;
+    const nowIst = new Date(Date.now() + istOffsetMs);
+    let scheduledUtc: Date;
+    if (lower.includes("reconcile") || lower.includes("15m")) {
+      scheduledUtc = new Date(Date.now() + 15 * 60_000);
+    } else if (lower.includes("1st") || lower.includes("salary") || lower.includes("first") || lower.includes("7th")) {
+      const targetDay = lower.includes("7th") ? 7 : 1;
+      let y = nowIst.getUTCFullYear();
+      let m = nowIst.getUTCMonth();
+      let candIstMs = Date.UTC(y, m, targetDay, 10, 0, 0);
+      if (candIstMs <= nowIst.getTime()) {
+        m += 1;
+        if (m > 11) { m = 0; y += 1; }
+        candIstMs = Date.UTC(y, m, targetDay, 10, 0, 0);
+      }
+      scheduledUtc = new Date(candIstMs - istOffsetMs);
+    } else {
+      const tomIstMs = Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + 1, 10, 0, 0);
+      scheduledUtc = new Date(tomIstMs - istOffsetMs);
+    }
+    output = { job_id: `retry_${crypto.randomUUID().slice(0, 8)}`, retry_window: win, scheduled_for_utc: scheduledUtc.toISOString(), status: "scheduled" };
   } else if (skillId === "run_churn_risk_scoring") {
     const score = riskCase.risk_score ?? 0.64;
     output = { churn_probability: score, risk_band: score >= 0.7 ? "high" : score >= 0.4 ? "medium" : "low", status: "scored" };

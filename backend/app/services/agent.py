@@ -249,6 +249,39 @@ async def _update_usage(
         )
 
 
+def _compute_retry_time_utc(retry_window: str) -> datetime:
+    """Compute the UTC timestamp matching an IST retry window string."""
+    now_utc = datetime.now(timezone.utc)
+    ist_offset = timedelta(hours=5, minutes=30)
+    now_ist = now_utc + ist_offset
+    win = (retry_window or "").lower()
+
+    if "reconcile" in win or "15m" in win:
+        return now_utc + timedelta(minutes=15)
+
+    if "1st" in win or "salary" in win or "first" in win:
+        target_ist = now_ist.replace(day=1, hour=10, minute=0, second=0, microsecond=0)
+        if target_ist <= now_ist:
+            if now_ist.month == 12:
+                target_ist = target_ist.replace(year=now_ist.year + 1, month=1)
+            else:
+                target_ist = target_ist.replace(month=now_ist.month + 1)
+        return (target_ist - ist_offset).replace(tzinfo=timezone.utc)
+
+    if "7th" in win or "seventh" in win:
+        target_ist = now_ist.replace(day=7, hour=10, minute=0, second=0, microsecond=0)
+        if target_ist <= now_ist:
+            if now_ist.month == 12:
+                target_ist = target_ist.replace(year=now_ist.year + 1, month=1)
+            else:
+                target_ist = target_ist.replace(month=now_ist.month + 1)
+        return (target_ist - ist_offset).replace(tzinfo=timezone.utc)
+
+    # Default: next 10:00 AM IST
+    target_ist = (now_ist + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+    return (target_ist - ist_offset).replace(tzinfo=timezone.utc)
+
+
 async def _execute_tool(
     session: AsyncSession,
     merchant: Merchant,
@@ -405,12 +438,11 @@ async def _execute_tool(
         }
 
     if tool_name == "schedule_smart_retry":
-        next_run = (datetime.now(timezone.utc) + timedelta(hours=14)).replace(
-            minute=0, second=0, microsecond=0
-        )
+        retry_win = str(tool_input.get("retry_window", "tomorrow_10am_ist"))
+        next_run = _compute_retry_time_utc(retry_win)
         return {
             "job_id": f"retry_{uuid.uuid4().hex[:10]}",
-            "retry_window": tool_input.get("retry_window", "tomorrow_10am_ist"),
+            "retry_window": retry_win,
             "scheduled_for_utc": next_run.isoformat(),
             "reason": tool_input.get("reason", "Payday & bank clearing peak alignment"),
             "status": "scheduled",
