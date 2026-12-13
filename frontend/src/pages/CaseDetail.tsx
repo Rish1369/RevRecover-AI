@@ -317,39 +317,92 @@ export default function CaseDetail() {
               </thead>
               <tbody>
                 {actions.map((a) => {
-                  const audioPath = typeof a.output_json?.audio_url === 'string'
-                    ? resolveAudioUrl(a.output_json.audio_url)
-                    : null
-                  const shortUrl = typeof a.output_json?.short_url === 'string' ? a.output_json.short_url : null
-                  const upiUri = typeof a.output_json?.upi_uri === 'string' ? a.output_json.upi_uri : null
-                  const waPreview = typeof a.output_json?.message_preview === 'string' ? a.output_json.message_preview : null
+                  const out = (a.output_json ?? {}) as Record<string, unknown>
+                  const inp = (a.input_json ?? {}) as Record<string, unknown>
+                  const payload = (typeof out.payload === 'object' && out.payload !== null
+                    ? out.payload
+                    : inp) as Record<string, unknown>
+
+                  const audioPath = typeof out.audio_url === 'string' ? resolveAudioUrl(out.audio_url) : null
+                  const shortUrl = typeof out.short_url === 'string' ? out.short_url : null
+                  const authLink = typeof out.auth_link === 'string' ? out.auth_link : null
+                  const checkoutUrl = typeof out.checkout_url === 'string' ? out.checkout_url : null
+                  const ctaUrl = typeof out.cta_url === 'string' ? out.cta_url : null
+                  const upiUri = typeof out.upi_uri === 'string' ? out.upi_uri : null
+                  const waPreview = typeof out.message_preview === 'string' ? out.message_preview : null
+                  const voiceScript = typeof out.script === 'string' ? out.script : null
+                  const emailSubject = typeof payload.subject === 'string' ? payload.subject : null
+                  const emailBody = typeof payload.body_summary === 'string' ? payload.body_summary : null
+                  const smsMessage = typeof payload.message === 'string' ? payload.message : null
+                  const recipient = typeof out.recipient === 'string'
+                    ? out.recipient
+                    : typeof out.to_phone === 'string'
+                      ? out.to_phone
+                      : typeof out.sent_to === 'string'
+                        ? out.sent_to
+                        : null
+                  const retryWindow = typeof out.retry_window === 'string' ? out.retry_window : null
+                  const scheduledFor = typeof out.scheduled_for_utc === 'string' ? out.scheduled_for_utc : null
+                  const graceUntil = typeof out.grace_until === 'string' ? out.grace_until : null
+                  const promisedDate = typeof out.promised_date === 'string' ? out.promised_date : null
+                  const discountedPaise = typeof out.discounted_amount_paise === 'number' ? out.discounted_amount_paise : null
+
+                  const hasPreview = Boolean(
+                    shortUrl || authLink || checkoutUrl || ctaUrl || upiUri || waPreview ||
+                    voiceScript || emailSubject || emailBody || smsMessage || retryWindow ||
+                    graceUntil || promisedDate || audioPath,
+                  )
 
                   return (
                     <tr key={a.id}>
                       <td style={{ fontWeight: 500 }}>{a.tool_name.replace(/_/g, ' ')}</td>
-                      <td style={{ maxWidth: 420 }}>
+                      <td style={{ maxWidth: 440 }}>
                         <div>{a.reasoning_summary ?? '—'}</div>
-                        {shortUrl && (
-                          <div className="mono-figure cell-muted" style={{ marginTop: 'var(--space-2xs)' }}>
-                            Link: {shortUrl}
+                        {hasPreview && (
+                          <div className="action-preview">
+                            {recipient && <div className="action-preview-line"><strong>To:</strong> {recipient}</div>}
+                            {emailSubject && <div className="action-preview-line"><strong>Subject:</strong> {emailSubject}</div>}
+                            {emailBody && <div className="action-preview-line">{emailBody}</div>}
+                            {smsMessage && <div className="action-preview-line"><strong>SMS:</strong> {smsMessage}</div>}
+                            {waPreview && <div className="action-preview-line"><strong>WhatsApp:</strong> {waPreview}</div>}
+                            {voiceScript && <div className="action-preview-line"><strong>Spoken script:</strong> {voiceScript}</div>}
+                            {retryWindow && (
+                              <div className="action-preview-line">
+                                <strong>Retry window:</strong> {retryWindow}
+                                {scheduledFor ? ` (${format(parseUtcDate(scheduledFor), 'PPp')})` : ''}
+                              </div>
+                            )}
+                            {graceUntil && <div className="action-preview-line"><strong>Grace active until:</strong> {graceUntil}</div>}
+                            {promisedDate && <div className="action-preview-line"><strong>Promised date:</strong> {promisedDate}</div>}
+                            {discountedPaise != null && (
+                              <div className="action-preview-line"><strong>Discounted offer:</strong> {formatINR(discountedPaise)}</div>
+                            )}
+                            {(shortUrl || authLink || checkoutUrl || ctaUrl) && (
+                              <div className="mono-figure action-preview-line">
+                                Link: {shortUrl ?? authLink ?? checkoutUrl ?? ctaUrl}
+                              </div>
+                            )}
+                            {upiUri && <div className="mono-figure action-preview-line">{upiUri}</div>}
+                            {audioPath && (
+                              <audio
+                                controls
+                                src={audioPath}
+                                style={{ marginTop: 'var(--space-2xs)', height: 32, maxWidth: '100%' }}
+                              />
+                            )}
+                            {a.tool_name === 'place_voice_recovery_call' && (
+                              <div>
+                                <button
+                                  type="button"
+                                  className="btn btn--quiet btn--sm"
+                                  onClick={() => navigate(`/voice-agent?caseId=${riskCase.id}`)}
+                                >
+                                  <PhoneCall size={12} aria-hidden="true" />
+                                  <span>Open live voice studio</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
-                        )}
-                        {upiUri && (
-                          <div className="mono-figure cell-muted" style={{ marginTop: 'var(--space-2xs)', wordBreak: 'break-all' }}>
-                            {upiUri}
-                          </div>
-                        )}
-                        {waPreview && (
-                          <div className="cell-muted" style={{ marginTop: 'var(--space-2xs)' }}>
-                            WhatsApp: {waPreview}
-                          </div>
-                        )}
-                        {audioPath && (
-                          <audio
-                            controls
-                            src={audioPath}
-                            style={{ marginTop: 'var(--space-xs)', height: 32, maxWidth: '100%' }}
-                          />
                         )}
                       </td>
                       <td>
