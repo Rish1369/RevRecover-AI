@@ -1,4 +1,4 @@
-﻿/* Hallmark · shape: app screen · genre: modern-minimal · theme: Coral (deal 3/3, seed indian-fintech-revenue-recovery-771a) · redesign: full
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Coral (deal 3/3, seed indian-fintech-revenue-recovery-771a) · redesign: full
  * nav: sidebar shell (7 destinations, mobile drawer under 60rem) · signature: live recovery ledger with espresso board KPI band & letterpress sheets · states: loading, empty, error, full
  * axes: light/grotesk-sans/warm · posture: restrained · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R4 V5 · weakest: R, kept both charts and full case table; restrained surface depth via Coral cotton/desk ladder */
@@ -601,6 +601,66 @@ tbody td {
   width: 100%;
 }
 
+.recharts-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}
+
+.recharts-surface:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.skill-chart-layout {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-items: center;
+}
+
+.skill-donut-box {
+  height: 180px;
+  width: 100%;
+}
+
+.skill-legend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.skill-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+  border-bottom: 1px solid var(--color-rule);
+  font-size: var(--text-xs);
+}
+
+.skill-legend-row:last-child {
+  border-bottom: none;
+}
+
+.skill-legend-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  color: var(--color-ink);
+  font-weight: 500;
+}
+
+.skill-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
 /* ── Definition Lists ────────────────────────────────────────────────────── */
 .kv-list {
   display: grid;
@@ -873,6 +933,9 @@ tbody td {
 @media (max-width: 60rem) {
   .app-layout {
     flex-direction: column;
+  }
+  .skill-chart-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
   .mobile-topbar {
     display: flex;

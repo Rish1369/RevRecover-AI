@@ -283,13 +283,14 @@ export default function Dashboard() {
                 ) : (
                   <div className="chart-box">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={metrics.by_diagnosis} layout="vertical" margin={{ left: 16 }}>
+                      <BarChart data={metrics.by_diagnosis} layout="vertical" margin={{ left: 8, right: 12 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" horizontal={false} />
-                        <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--color-muted)' }} tickLine={false} axisLine={false} />
+                        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--color-muted)' }} tickLine={false} axisLine={false} />
                         <YAxis
                           type="category"
                           dataKey="diagnosis_code"
-                          width={140}
+                          width={150}
+                          tickFormatter={(val: string) => val.replace(/_/g, ' ')}
                           tick={{ fontSize: 11, fill: 'var(--color-ink-2)' }}
                           tickLine={false}
                           axisLine={false}
@@ -322,39 +323,64 @@ export default function Dashboard() {
                 {metrics.by_tool.length === 0 ? (
                   <div className="state-box"><p>No executed skills in this window.</p></div>
                 ) : (
-                  <div className="chart-box">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={metrics.by_tool}
-                          dataKey="count"
-                          nameKey="tool"
-                          cx="50%"
-                          cy="50%"
-                          outerRadius={88}
-                          innerRadius={48}
-                          paddingAngle={3}
-                          label={({ tool, percent }) =>
-                            percent > 0.06 ? `${String(tool).replace(/_/g, ' ')} ${Math.round(percent * 100)}%` : ''
-                          }
-                          labelLine={false}
-                        >
-                          {metrics.by_tool.map((_, idx) => (
-                            <Cell key={idx} fill={CHART_SERIES[idx % CHART_SERIES.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip
-                          contentStyle={{
-                            background: 'var(--color-cotton)',
-                            border: '1px solid var(--color-rule-2)',
-                            borderRadius: 'var(--radius-input)',
-                            fontSize: 12,
-                          }}
-                          formatter={(val: number, name: string) => [val, name.replace(/_/g, ' ')]}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
+                  (() => {
+                    const totalRuns = metrics.by_tool.reduce((acc, item) => acc + item.count, 0) || 1
+                    return (
+                      <div className="skill-chart-layout">
+                        <div className="skill-donut-box">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                              <Pie
+                                data={metrics.by_tool}
+                                dataKey="count"
+                                nameKey="tool"
+                                cx="50%"
+                                cy="50%"
+                                outerRadius={76}
+                                innerRadius={46}
+                                paddingAngle={3}
+                              >
+                                {metrics.by_tool.map((_, idx) => (
+                                  <Cell key={idx} fill={CHART_SERIES[idx % CHART_SERIES.length]} />
+                                ))}
+                              </Pie>
+                              <Tooltip
+                                contentStyle={{
+                                  background: 'var(--color-cotton)',
+                                  border: '1px solid var(--color-rule-2)',
+                                  borderRadius: 'var(--radius-input)',
+                                  fontSize: 12,
+                                }}
+                                formatter={(val: number, name: string) => [val, name.replace(/_/g, ' ')]}
+                              />
+                            </PieChart>
+                          </ResponsiveContainer>
+                        </div>
+
+                        <ul className="skill-legend-list">
+                          {metrics.by_tool.map((item, idx) => {
+                            const share = Math.round((item.count / totalRuns) * 100)
+                            const color = CHART_SERIES[idx % CHART_SERIES.length]
+                            return (
+                              <li key={item.tool} className="skill-legend-row">
+                                <span className="skill-legend-label">
+                                  <span
+                                    className="skill-swatch"
+                                    style={{ backgroundColor: color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{item.tool.replace(/_/g, ' ')}</span>
+                                </span>
+                                <span className="mono-figure cell-muted">
+                                  {item.count} ({share}%)
+                                </span>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </div>
+                    )
+                  })()
                 )}
               </div>
             </section>
