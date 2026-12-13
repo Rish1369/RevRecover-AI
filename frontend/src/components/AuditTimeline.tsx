@@ -1,5 +1,5 @@
 import { formatDistanceToNow } from 'date-fns'
-import type { AuditEntry } from '../api/client'
+import { parseUtcDate, type AuditEntry } from '../api/client'
 
 function markerClass(action: string): string {
   if (action.includes('recovered') || action.includes('executed') || action.includes('approved')) {
@@ -28,7 +28,7 @@ export default function AuditTimeline({ entries }: { entries: AuditEntry[] }) {
         <div key={entry.id} className="timeline-item">
           <div className={markerClass(entry.action)} aria-hidden="true" />
           <div className="timeline-meta">
-            <span>{formatDistanceToNow(new Date(entry.created_at), { addSuffix: true })}</span>
+            <span>{formatDistanceToNow(parseUtcDate(entry.created_at), { addSuffix: true })}</span>
             <span> by {entry.actor}</span>
           </div>
           <div className="timeline-action">{entry.action}</div>

@@ -5,6 +5,7 @@ import { ArrowLeft, CheckCircle2, PhoneCall, Play, Sparkles } from 'lucide-react
 import {
   api,
   formatINR,
+  parseUtcDate,
   resolveAudioUrl,
   type AgentAction,
   type AuditEntry,
@@ -35,13 +36,13 @@ export default function CaseDetail() {
     Promise.all([
       api.cases.get(merchantId, caseId),
       api.actions.listForCase(merchantId, caseId),
-      api.audit.list(merchantId),
+      api.audit.list(merchantId, caseId),
       api.skills.list(merchantId),
     ])
       .then(([c, a, au, sk]) => {
         setRiskCase(c)
         setActions(a)
-        setAudit(au.filter((e) => e.target_id === caseId))
+        setAudit(au)
         setSkills(sk.skills)
       })
       .finally(() => setLoading(false))
@@ -161,7 +162,7 @@ export default function CaseDetail() {
             {riskCase.status === 'recovered' && <span className="paid-stamp">Recovered</span>}
           </div>
           <p className="page-subtitle">
-            {riskCase.source_type.replace(/_/g, ' ')}, created {formatDistanceToNow(new Date(riskCase.created_at), { addSuffix: true })}
+            {riskCase.source_type.replace(/_/g, ' ')}, created {formatDistanceToNow(parseUtcDate(riskCase.created_at), { addSuffix: true })}
           </p>
         </div>
 
@@ -236,7 +237,7 @@ export default function CaseDetail() {
             <dt>Attempts</dt>
             <dd className="mono-figure">{riskCase.attempts_count}</dd>
             <dt>Resolved</dt>
-            <dd>{riskCase.resolved_at ? format(new Date(riskCase.resolved_at), 'PPpp') : '—'}</dd>
+            <dd>{riskCase.resolved_at ? format(parseUtcDate(riskCase.resolved_at), 'PPpp') : '—'}</dd>
           </dl>
         </section>
 
@@ -361,7 +362,7 @@ export default function CaseDetail() {
                       </td>
                       <td><StatusBadge status={a.status} /></td>
                       <td className="cell-muted">
-                        {formatDistanceToNow(new Date(a.created_at), { addSuffix: true })}
+                        {formatDistanceToNow(parseUtcDate(a.created_at), { addSuffix: true })}
                       </td>
                     </tr>
                   )

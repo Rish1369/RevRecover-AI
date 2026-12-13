@@ -4,7 +4,7 @@ import { api, type AuditEntry } from '../api/client'
 import AuditTimeline from '../components/AuditTimeline'
 import { useMerchant } from '../context/MerchantContext'
 
-const ACTOR_FILTERS = ['all', 'agent', 'voice_agent', 'policy_engine', 'attribution', 'human']
+const ACTOR_FILTERS = ['all', 'agent', 'voice_agent', 'policy_engine', 'attribution', 'system', 'human']
 
 export default function AuditPage() {
   const { merchantId, refreshTrigger } = useMerchant()

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { formatDistanceToNow } from 'date-fns'
 import { Plus, RefreshCw } from 'lucide-react'
-import { api, formatINR, type RiskCase } from '../api/client'
+import { api, formatINR, parseUtcDate, type RiskCase } from '../api/client'
 import StatusBadge from '../components/StatusBadge'
 import { useMerchant } from '../context/MerchantContext'
 
@@ -155,7 +155,7 @@ export default function Cases() {
                     <td><StatusBadge status={c.status} /></td>
                     <td className="mono-figure">{c.attempts_count}</td>
                     <td className="cell-muted">
-                      {formatDistanceToNow(new Date(c.created_at), { addSuffix: true })}
+                      {formatDistanceToNow(parseUtcDate(c.created_at), { addSuffix: true })}
                     </td>
                   </tr>
                 ))}

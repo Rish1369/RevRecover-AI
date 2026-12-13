@@ -1160,7 +1160,11 @@ export default async (req: Request, _context: Context): Promise<Response> => {
 
   // ── Audit ──────────────────────────────────────────────────────────────────
   if (method === "GET" && path === "/audit") {
-    return jsonResponse(state.audit.slice(0, 100));
+    const targetId = url.searchParams.get("target_id");
+    const items = targetId
+      ? state.audit.filter((e) => e.target_id === targetId)
+      : state.audit;
+    return jsonResponse(items.slice(0, 100));
   }
 
   if (method === "GET" && path === "/audit/verify-chain") {

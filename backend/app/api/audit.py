@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 
@@ -26,21 +26,27 @@ class AuditLogOut(BaseModel):
 
     model_config = {"from_attributes": True}
 
+    @field_serializer("created_at")
+    def _serialize_dt(self, dt: datetime) -> str:
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc).isoformat()
+        return dt.astimezone(timezone.utc).isoformat()
+
 
 @router.get("", response_model=list[AuditLogOut])
 async def list_audit_log(
     merchant_id: uuid.UUID,
+    target_id: str | None = Query(default=None),
     limit: int = Query(default=100, le=500),
     offset: int = Query(default=0),
     session: AsyncSession = Depends(get_db),
 ):
     await set_rls_context(session, merchant_id)
+    q = select(AuditLog).where(AuditLog.merchant_id == merchant_id)
+    if target_id:
+        q = q.where(AuditLog.target_id == target_id)
     result = await session.execute(
-        select(AuditLog)
-        .where(AuditLog.merchant_id == merchant_id)
-        .order_by(desc(AuditLog.created_at))
-        .limit(limit)
-        .offset(offset)
+        q.order_by(desc(AuditLog.created_at)).limit(limit).offset(offset)
     )
     return result.scalars().all()
 

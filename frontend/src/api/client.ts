@@ -185,6 +185,12 @@ export function formatINR(paise: number | null | undefined): string {
   return `₹${val.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 }
 
+export function parseUtcDate(iso: string): Date {
+  if (!iso) return new Date()
+  const hasTz = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(iso)
+  return new Date(hasTz ? iso : `${iso}Z`)
+}
+
 export function resolveAudioUrl(path: string | null | undefined): string | null {
   if (!path) return null
   if (path.startsWith('http')) return path
@@ -236,8 +242,11 @@ export const api = {
       req<AgentAction[]>(`/actions/cases/${caseId}/actions?merchant_id=${merchantId}`),
   },
   audit: {
-    list: (merchantId: string) =>
-      req<AuditEntry[]>(`/audit?merchant_id=${merchantId}`),
+    list: (merchantId: string, targetId?: string) => {
+      const qs = new URLSearchParams({ merchant_id: merchantId })
+      if (targetId) qs.set('target_id', targetId)
+      return req<AuditEntry[]>(`/audit?${qs.toString()}`)
+    },
     verifyChain: (merchantId: string) =>
       req<{ chain_valid: boolean; message: string }>(`/audit/verify-chain?merchant_id=${merchantId}`),
   },
