@@ -100,7 +100,10 @@ async def check_policy(
         )
         return PolicyResult(False, "Customer is on do-not-contact list", "skipped_dnc")
 
-    # ── 2. Diagnosis playbook check ───────────────────────────────────────────
+    is_human = actor == "human"
+    is_voice = actor == "voice_agent"
+
+    # ── 2. Diagnosis playbook check (autonomous agent only) ──────────────────
     playbook_result = await session.execute(
         select(Policy.value)
         .where(
@@ -114,7 +117,7 @@ async def check_policy(
     diagnosis_code = risk_case.diagnosis_code or "unknown"
     allowed_tools = playbook.get(diagnosis_code, playbook.get("_default", None))
 
-    if allowed_tools is not None and tool_name not in allowed_tools:
+    if not is_human and not is_voice and allowed_tools is not None and tool_name not in allowed_tools:
         await _audit(
             "policy.playbook_block",
             f"Tool '{tool_name}' not in playbook for diagnosis '{diagnosis_code}'. Allowed: {allowed_tools}",
@@ -126,9 +129,9 @@ async def check_policy(
             "denied",
         )
 
-    # ── 3. Attempt cap ────────────────────────────────────────────────────────
+    # ── 3. Attempt cap (autonomous agent only) ────────────────────────────────
     max_attempts = int(await _get_policy(session, merchant_id, "max_actions_per_case", 3))
-    if risk_case.attempts_count >= max_attempts:
+    if not is_human and risk_case.attempts_count >= max_attempts:
         await _audit(
             "policy.attempt_cap",
             f"Attempt cap reached: {risk_case.attempts_count}/{max_attempts} for case {risk_case.id}",
@@ -149,7 +152,7 @@ async def check_policy(
         )
     )
     failed_count = failed_count_result.scalar_one()
-    if failed_count >= 2:
+    if not is_human and not is_voice and failed_count >= 2:
         await _audit(
             "policy.auto_escalate",
             f"2+ failed/denied actions on case {risk_case.id}; escalating to human",
@@ -244,8 +247,8 @@ async def check_policy(
             "denied",
         )
 
-    # ── 9. Human approval required ────────────────────────────────────────────
-    if tool_name in REQUIRES_HUMAN_APPROVAL:
+    # ── 9. Human approval required (autonomous agent only) ────────────────────
+    if not is_human and tool_name in REQUIRES_HUMAN_APPROVAL:
         await _audit(
             "policy.requires_approval",
             f"Tool '{tool_name}' requires human approval; escalating",

@@ -426,19 +426,19 @@ function createInitialSeedState(): DemoState {
     skillName: string | null;
     skillOut: Record<string, unknown> | null;
   }> = [
-    { custIdx: 0, sourceType: "payment_failure", sourceId: "pay_Q8xK21mN9a", amt: 1499900, diag: "insufficient_funds", conf: 0.96, risk: 0.42, status: "recovered", attempts: 1, daysAgo: 9, resolvedHours: 6, skillName: "generate_upi_qr_intent", skillOut: { intent_id: "upi_demo_01", upi_uri: "upi://pay?pa=kinetix.recover@okaxis&am=14999.00&cu=INR", status: "generated" } },
-    { custIdx: 1, sourceType: "subscription", sourceId: "sub_K9pL44xQ1w", amt: 2499900, diag: "mandate_expired", conf: 0.95, risk: 0.51, status: "recovered", attempts: 1, daysAgo: 7, resolvedHours: 14, skillName: "send_mandate_update_link", skillOut: { subscription_id: "sub_K9pL44xQ1w", auth_link: "https://rzp.io/sub/K9pL44xQ1w", status: "sent" } },
-    { custIdx: 2, sourceType: "dropoff", sourceId: "ord_R7mN82cV4z", amt: 899900, diag: "price_hesitation", conf: 0.79, risk: 0.58, status: "recovered", attempts: 2, daysAgo: 6, resolvedHours: 18, skillName: "offer_discount_link", skillOut: { short_url: "https://rzp.io/i/save899", discount_pct: 10, discounted_amount_paise: 809910, status: "created" } },
-    { custIdx: 3, sourceType: "overdue_invoice", sourceId: "inv_M4vB19tP6y", amt: 3200000, diag: "early_overdue", conf: 0.87, risk: 0.36, status: "recovered", attempts: 1, daysAgo: 5, resolvedHours: 11, skillName: "resend_invoice", skillOut: { invoice_id: "inv_M4vB19tP6y", sent_to: "ananya@madrasdesign.in", status: "issued" } },
-    { custIdx: 4, sourceType: "payment_failure", sourceId: "pay_T2wZ77nH3k", amt: 4800000, diag: "bank_declined", conf: 0.90, risk: 0.49, status: "recovered", attempts: 1, daysAgo: 4, resolvedHours: 9, skillName: "switch_payment_rail", skillOut: { from_rail: "card", to_rail: "upi_intent", checkout_url: "https://rzp.io/i/upi-T2wZ", status: "switched" } },
-    { custIdx: 5, sourceType: "payment_failure", sourceId: "pay_B5cF91jD8q", amt: 1199900, diag: "insufficient_funds", conf: 0.94, risk: 0.62, status: "monitoring", attempts: 1, daysAgo: 2, resolvedHours: null, skillName: "place_voice_recovery_call", skillOut: { call_id: "call_demo_neerja01", persona: "en-IN-NeerjaNeural", tone: "empathetic", status: "completed_greeting" } },
-    { custIdx: 6, sourceType: "subscription", sourceId: "sub_W3nH65yR2m", amt: 1850000, diag: "card_expired", conf: 0.97, risk: 0.55, status: "monitoring", attempts: 1, daysAgo: 2, resolvedHours: null, skillName: "pause_subscription_grace", skillOut: { grace_days: 7, grace_until: new Date(now + 5 * dayMs).toISOString().slice(0, 10), status: "grace_active" } },
-    { custIdx: 0, sourceType: "dropoff", sourceId: "ord_P6kL12mX9v", amt: 649900, diag: "payment_method_friction", conf: 0.74, risk: 0.41, status: "monitoring", attempts: 1, daysAgo: 1, resolvedHours: null, skillName: "send_whatsapp_nudges", skillOut: { template_name: "revrecover_upi_1tap", message_preview: "Hi Aarav, settle your ₹6,499 payment in 1 tap via UPI.", status: "delivered" } },
-    { custIdx: 1, sourceType: "payment_failure", sourceId: "pay_J8rT43vN5b", amt: 1599900, diag: "technical_error", conf: 0.85, risk: 0.34, status: "diagnosed", attempts: 0, daysAgo: 1, resolvedHours: null, skillName: null, skillOut: null },
-    { custIdx: 2, sourceType: "subscription", sourceId: "sub_H2xM79qC4d", amt: 2999900, diag: "recurring_failure", conf: 0.88, risk: 0.71, status: "diagnosed", attempts: 0, daysAgo: 0, resolvedHours: null, skillName: null, skillOut: null },
-    { custIdx: 4, sourceType: "overdue_invoice", sourceId: "inv_D9pS31kW7f", amt: 4500000, diag: "disputed_likely", conf: 0.72, risk: 0.84, status: "escalated", attempts: 1, daysAgo: 3, resolvedHours: null, skillName: "escalate_to_human", skillOut: { status: "escalated", reason: "High-value ₹45,000 invoice disputed by enterprise procurement" } },
-    { custIdx: 7, sourceType: "payment_failure", sourceId: "pay_N1zQ58bL3g", amt: 499900, diag: "customer_cancelled", conf: 0.95, risk: 0.67, status: "closed_unrecovered", attempts: 0, daysAgo: 8, resolvedHours: null, skillName: null, skillOut: null },
-  ];
+      { custIdx: 0, sourceType: "payment_failure", sourceId: "pay_Q8xK21mN9a", amt: 1499900, diag: "insufficient_funds", conf: 0.96, risk: 0.42, status: "recovered", attempts: 1, daysAgo: 9, resolvedHours: 6, skillName: "generate_upi_qr_intent", skillOut: { intent_id: "upi_demo_01", upi_uri: "upi://pay?pa=kinetix.recover@okaxis&am=14999.00&cu=INR", status: "generated" } },
+      { custIdx: 1, sourceType: "subscription", sourceId: "sub_K9pL44xQ1w", amt: 2499900, diag: "mandate_expired", conf: 0.95, risk: 0.51, status: "recovered", attempts: 1, daysAgo: 7, resolvedHours: 14, skillName: "send_mandate_update_link", skillOut: { subscription_id: "sub_K9pL44xQ1w", auth_link: "https://rzp.io/sub/K9pL44xQ1w", status: "sent" } },
+      { custIdx: 2, sourceType: "dropoff", sourceId: "ord_R7mN82cV4z", amt: 899900, diag: "price_hesitation", conf: 0.79, risk: 0.58, status: "recovered", attempts: 2, daysAgo: 6, resolvedHours: 18, skillName: "offer_discount_link", skillOut: { short_url: "https://rzp.io/i/save899", discount_pct: 10, discounted_amount_paise: 809910, status: "created" } },
+      { custIdx: 3, sourceType: "overdue_invoice", sourceId: "inv_M4vB19tP6y", amt: 3200000, diag: "early_overdue", conf: 0.87, risk: 0.36, status: "recovered", attempts: 1, daysAgo: 5, resolvedHours: 11, skillName: "resend_invoice", skillOut: { invoice_id: "inv_M4vB19tP6y", sent_to: "ananya@madrasdesign.in", status: "issued" } },
+      { custIdx: 4, sourceType: "payment_failure", sourceId: "pay_T2wZ77nH3k", amt: 4800000, diag: "bank_declined", conf: 0.90, risk: 0.49, status: "recovered", attempts: 1, daysAgo: 4, resolvedHours: 9, skillName: "switch_payment_rail", skillOut: { from_rail: "card", to_rail: "upi_intent", checkout_url: "https://rzp.io/i/upi-T2wZ", status: "switched" } },
+      { custIdx: 5, sourceType: "payment_failure", sourceId: "pay_B5cF91jD8q", amt: 1199900, diag: "insufficient_funds", conf: 0.94, risk: 0.62, status: "monitoring", attempts: 1, daysAgo: 2, resolvedHours: null, skillName: "place_voice_recovery_call", skillOut: { call_id: "call_demo_neerja01", persona: "en-IN-NeerjaNeural", tone: "empathetic", status: "completed_greeting" } },
+      { custIdx: 6, sourceType: "subscription", sourceId: "sub_W3nH65yR2m", amt: 1850000, diag: "card_expired", conf: 0.97, risk: 0.55, status: "monitoring", attempts: 1, daysAgo: 2, resolvedHours: null, skillName: "pause_subscription_grace", skillOut: { grace_days: 7, grace_until: new Date(now + 5 * dayMs).toISOString().slice(0, 10), status: "grace_active" } },
+      { custIdx: 0, sourceType: "dropoff", sourceId: "ord_P6kL12mX9v", amt: 649900, diag: "payment_method_friction", conf: 0.74, risk: 0.41, status: "monitoring", attempts: 1, daysAgo: 1, resolvedHours: null, skillName: "send_whatsapp_nudges", skillOut: { template_name: "revrecover_upi_1tap", message_preview: "Hi Aarav, settle your ₹6,499 payment in 1 tap via UPI.", status: "delivered" } },
+      { custIdx: 1, sourceType: "payment_failure", sourceId: "pay_J8rT43vN5b", amt: 1599900, diag: "technical_error", conf: 0.85, risk: 0.34, status: "diagnosed", attempts: 0, daysAgo: 1, resolvedHours: null, skillName: null, skillOut: null },
+      { custIdx: 2, sourceType: "subscription", sourceId: "sub_H2xM79qC4d", amt: 2999900, diag: "recurring_failure", conf: 0.88, risk: 0.71, status: "diagnosed", attempts: 0, daysAgo: 0, resolvedHours: null, skillName: null, skillOut: null },
+      { custIdx: 4, sourceType: "overdue_invoice", sourceId: "inv_D9pS31kW7f", amt: 4500000, diag: "disputed_likely", conf: 0.72, risk: 0.84, status: "escalated", attempts: 1, daysAgo: 3, resolvedHours: null, skillName: "escalate_to_human", skillOut: { status: "escalated", reason: "High-value ₹45,000 invoice disputed by enterprise procurement" } },
+      { custIdx: 7, sourceType: "payment_failure", sourceId: "pay_N1zQ58bL3g", amt: 499900, diag: "customer_cancelled", conf: 0.95, risk: 0.67, status: "closed_unrecovered", attempts: 0, daysAgo: 8, resolvedHours: null, skillName: null, skillOut: null },
+    ];
 
   casesSpec.forEach((spec, idx) => {
     const cust = customers[spec.custIdx];
@@ -643,20 +643,23 @@ function checkPolicyAndExecute(
     return makeDenied("skipped_dnc", "Customer is on do-not-contact list", "policy.dnc_block");
   }
 
+  const isHuman = actor === "human";
+  const isVoice = actor === "voice_agent";
+
   const playbook = (getPolicyVal(state, "diagnosis_playbook", DEFAULT_PLAYBOOK) as Record<string, string[]>) || DEFAULT_PLAYBOOK;
   const diag = riskCase.diagnosis_code ?? "unknown";
   const allowed = playbook[diag] ?? playbook._default;
-  if (allowed && !allowed.includes(skillId)) {
+  if (!isHuman && !isVoice && allowed && !allowed.includes(skillId)) {
     return makeDenied("denied", `Skill '${skillId}' is not in allowed playbook for '${diag}'`, "policy.playbook_block");
   }
 
   const maxAttempts = Number(getPolicyVal(state, "max_actions_per_case", 5) ?? 5);
-  if (riskCase.attempts_count >= maxAttempts) {
+  if (!isHuman && riskCase.attempts_count >= maxAttempts) {
     return makeDenied("escalated", `Attempt cap reached (${riskCase.attempts_count}/${maxAttempts})`, "policy.attempt_cap");
   }
 
   const priorFailed = state.actions.filter((a) => a.risk_case_id === riskCase.id && ["failed", "denied"].includes(a.status)).length;
-  if (priorFailed >= 2) {
+  if (!isHuman && !isVoice && priorFailed >= 2) {
     return makeDenied("escalated", `Auto-escalation: ${priorFailed} prior failed/denied actions`, "policy.auto_escalate");
   }
 
@@ -685,7 +688,7 @@ function checkPolicyAndExecute(
     }
   }
 
-  if (skillId === "offer_payment_plan") {
+  if (!isHuman && skillId === "offer_payment_plan") {
     return makeDenied("escalated", "Tool 'offer_payment_plan' always requires human approval", "policy.requires_approval");
   }
 
@@ -1308,12 +1311,12 @@ export default async (req: Request, _context: Context): Promise<Response> => {
     const analysis =
       llmTurn?.reply_text && llmTurn?.recommended_skill
         ? {
-            intent: llmTurn.intent ?? fallbackTurn.intent,
-            sentiment: llmTurn.sentiment ?? fallbackTurn.sentiment,
-            reply_text: llmTurn.reply_text,
-            recommended_skill: llmTurn.recommended_skill,
-            skill_args: llmTurn.skill_args ?? fallbackTurn.skill_args,
-          }
+          intent: llmTurn.intent ?? fallbackTurn.intent,
+          sentiment: llmTurn.sentiment ?? fallbackTurn.sentiment,
+          reply_text: llmTurn.reply_text,
+          recommended_skill: llmTurn.recommended_skill,
+          skill_args: llmTurn.skill_args ?? fallbackTurn.skill_args,
+        }
         : fallbackTurn;
     let actionResult: Record<string, unknown> = {};
 
