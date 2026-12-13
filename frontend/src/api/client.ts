@@ -1,7 +1,7 @@
-const BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
 async function req<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   })
@@ -12,14 +12,25 @@ async function req<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json()
 }
 
+export interface ActiveMerchant {
+  merchant_id: string
+  name: string
+  mode: string
+  demo_mode: boolean
+  ai_engine: string
+  voice_engine: string
+}
+
 export interface RiskCase {
   id: string
   merchant_id: string
   customer_id: string | null
   customer_name: string | null
   customer_email: string | null
+  customer_phone: string | null
   source_type: string
   source_id: string | null
+  amount_paise: number | null
   diagnosis_code: string | null
   diagnosis_confidence: number | null
   risk_score: number | null
@@ -74,12 +85,75 @@ export interface RecoveryMetrics {
   by_tool: Array<{ tool: string; count: number }>
 }
 
-// ── Razorpay Checkout ────────────────────────────────────────────────────────
+export interface SkillItem {
+  id: string
+  name: string
+  category: string
+  channel: string
+  description: string
+  diagnoses: string[]
+  requires_approval: boolean
+  contact_hours_gated: boolean
+  estimated_lift_pct: number
+  executions: number
+}
+
+export interface SkillsCatalogResponse {
+  total_skills: number
+  skills: SkillItem[]
+  playbook: Record<string, string[]>
+}
+
+export interface VoicePersona {
+  id: string
+  name: string
+  language: string
+  style: string
+  sample_line: string
+}
+
+export interface VoiceStartResponse {
+  call_id: string
+  case_id: string
+  customer_name: string
+  amount_paise: number | null
+  persona: string
+  tone: string
+  script: string
+  audio_url: string | null
+  fallback_tts: boolean
+  suggested_replies: string[]
+}
+
+export interface VoiceRespondResponse {
+  call_id: string | null
+  reply_text: string
+  audio_url: string | null
+  fallback_tts: boolean
+  detected_intent: string
+  sentiment: string
+  triggered_skill: string
+  action_result: Record<string, unknown>
+  case_status: string
+}
+
+export interface SimulateFailureInput {
+  merchant_id: string
+  customer_name: string
+  customer_email: string
+  customer_phone: string
+  amount_paise: number
+  error_code: string
+  error_reason: string
+  source_type?: string
+  auto_run_agent?: boolean
+}
 
 export interface CreateOrderResponse {
   order_id: string
   amount: number
   currency: string
+  demo_mode?: boolean
 }
 
 export interface VerifyPaymentRequest {
@@ -91,16 +165,57 @@ export interface VerifyPaymentRequest {
 export interface VerifyPaymentResponse {
   success: boolean
   payment_id: string
+  demo_mode?: boolean
+}
+
+export function formatINR(paise: number | null | undefined): string {
+  const val = (paise ?? 0) / 100
+  return `₹${val.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+}
+
+export function resolveAudioUrl(path: string | null | undefined): string | null {
+  if (!path) return null
+  if (path.startsWith('http')) return path
+  return `${API_BASE}${path}`
 }
 
 export const api = {
+  merchants: {
+    active: () => req<ActiveMerchant>('/merchants/active'),
+  },
+  skills: {
+    list: (merchantId?: string) =>
+      req<SkillsCatalogResponse>(merchantId ? `/skills?merchant_id=${merchantId}` : '/skills'),
+  },
   cases: {
     list: (merchantId: string, params?: { status?: string; source_type?: string }) => {
-      const qs = new URLSearchParams({ merchant_id: merchantId, ...params }).toString()
+      const clean: Record<string, string> = { merchant_id: merchantId }
+      if (params?.status) clean.status = params.status
+      if (params?.source_type) clean.source_type = params.source_type
+      const qs = new URLSearchParams(clean).toString()
       return req<RiskCase[]>(`/cases?${qs}`)
     },
     get: (merchantId: string, caseId: string) =>
       req<RiskCase>(`/cases/${caseId}?merchant_id=${merchantId}`),
+    simulateFailure: (payload: SimulateFailureInput) =>
+      req<{ case: RiskCase; action: AgentAction | null }>('/cases/simulate-failure', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    runAgent: (merchantId: string, caseId: string) =>
+      req<{ case: RiskCase; action: AgentAction }>(`/cases/${caseId}/run-agent?merchant_id=${merchantId}`, {
+        method: 'POST',
+      }),
+    executeSkill: (merchantId: string, caseId: string, skillId: string, inputJson?: Record<string, unknown>) =>
+      req<{ case: RiskCase; action: AgentAction }>(`/cases/${caseId}/execute-skill?merchant_id=${merchantId}`, {
+        method: 'POST',
+        body: JSON.stringify({ skill_id: skillId, input_json: inputJson }),
+      }),
+    markRecovered: (merchantId: string, caseId: string) =>
+      req<{ status: string; case_id: string; amount_recovered: number }>(
+        `/cases/${caseId}/mark-recovered?merchant_id=${merchantId}`,
+        { method: 'POST' },
+      ),
     escalate: (merchantId: string, caseId: string) =>
       req<{ status: string }>(`/cases/${caseId}/escalate?merchant_id=${merchantId}`, { method: 'POST' }),
   },
@@ -126,6 +241,32 @@ export const api = {
   metrics: {
     recovery: (merchantId: string, days = 30) =>
       req<RecoveryMetrics>(`/metrics/recovery?merchant_id=${merchantId}&days=${days}`),
+  },
+  voice: {
+    personas: () =>
+      req<{ engine: string; personas: VoicePersona[]; tones: Array<{ id: string; label: string }> }>('/voice/personas'),
+    startCall: (payload: { merchant_id: string; case_id: string; persona: string; tone: string }) =>
+      req<VoiceStartResponse>('/voice/start-call', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    respond: (payload: {
+      merchant_id: string
+      case_id: string
+      call_id: string | null
+      utterance: string
+      persona: string
+      tone: string
+    }) =>
+      req<VoiceRespondResponse>('/voice/respond', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    speak: (payload: { text: string; persona: string; tone: string }) =>
+      req<{ audio_url: string | null; fallback_tts: boolean }>('/voice/speak', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   },
   payments: {
     createOrder: (amount: number, currency = 'INR') =>

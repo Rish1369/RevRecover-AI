@@ -6,8 +6,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # ── Database ──────────────────────────────────────────────────────────────
-    DATABASE_URL: str = "postgresql+asyncpg://rra:rra_secret@localhost:5432/revenue_recovery"
-    SYNC_DATABASE_URL: str = "postgresql://rra:rra_secret@localhost:5432/revenue_recovery"
+    DATABASE_URL: str = "sqlite+aiosqlite:///./revrecover.db"
+    SYNC_DATABASE_URL: str = "sqlite:///./revrecover.db"
+
+    # ── Demo & Voice Agent ────────────────────────────────────────────────────
+    DEMO_MODE: bool = True
+    VOICE_DEFAULT_PERSONA: str = "en-IN-NeerjaNeural"
 
     # ── Redis / Celery ────────────────────────────────────────────────────────
     REDIS_URL: str = "redis://localhost:6379/0"

@@ -1,66 +1,59 @@
-# Revenue Recovery Agent
+# RevRecover AI — Revenue Recovery & Neural Voice Console
 
-**Revenue Recovery Agent** is an automated, AI-driven platform designed to help subscription-based businesses reduce customer churn and recover lost revenue. By integrating directly with payment gateways like Razorpay, the system automatically detects failed payments, evaluates customer risk profiles, and executes personalized follow-up actions (such as targeted emails or SMS) based on customizable merchant policies.
+**RevRecover AI** is an automated payment recovery operations platform built for Indian subscription & SaaS merchants using Razorpay. It detects failed payments, diagnoses root causes, runs policy-governed interventions across **16 recovery skills**, places **free neural voice recovery calls** (`edge-tts` + Web Speech fallback), and maintains a **tamper-evident SHA-256 audit chain**.
 
-## Key Features
+## What's Included
 
-- **Automated Dunning Workflows:** Configurable policies that trigger specific actions based on the age and amount of the failed payment.
-- **Real-time Event Ingestion:** Secure webhook integration with Razorpay for live tracking of invoices, subscriptions, and payment events.
-- **Risk & Promise Tracking:** Built-in systems to categorize customer risk and track "promises to pay" with scheduled due dates.
-- **Financial Ledger:** A dedicated recovery ledger to accurately attribute and track every cent of recovered revenue.
-- **Agent Actions:** Automated system to interact with customers intelligently to maximize payment recovery while maintaining good customer relations.
+- **Zero-Docker Quickstart:** Runs out of the box on SQLite (`sqlite+aiosqlite`) with automatic Indian fintech demo data (`Kinetix Cloud India`), while preserving full PostgreSQL + Row-Level Security support.
+- **16 Policy-Governed Recovery Skills:**
+  - *Payment & Billing:* `create_payment_link`, `generate_upi_qr_intent`, `offer_discount_link`, `switch_payment_rail`, `resend_invoice`, `send_mandate_update_link`
+  - *Voice & Outreach:* `place_voice_recovery_call`, `send_whatsapp_nudges`, `send_recovery_email`, `send_recovery_sms`
+  - *Intelligence & Retention:* `schedule_smart_retry`, `run_churn_risk_scoring`, `pause_subscription_grace`, `offer_payment_plan`, `log_promise_to_pay`, `escalate_to_human`
+- **Free Neural Audio / Voice Agent:** Powered by `edge-tts` (`en-IN-NeerjaNeural`, `en-IN-PrabhatNeural`, `hi-IN-SwaraNeural`, `hi-IN-MadhurNeural`) with automatic browser Web Speech API fallback, microphone speech recognition, English/Hinglish intent routing, and live backend skill execution.
+- **Humanized Light UI (Coral / Razorpay + CRED Aesthetic):** Warm paper and cotton stock sheets, espresso KPI summary band, tactile letterpress buttons, full loading/empty/error states, and zero-config merchant discovery.
 
-## Tech Stack
+## Quick Start (Local Prototype)
 
-- **Backend:** Python, FastAPI, SQLAlchemy, Celery (Background Tasks)
-- **Frontend:** React, TypeScript, Vite
-- **Database:** PostgreSQL (with pgvector/UUID support)
-- **Cache & Message Broker:** Redis
-- **Orchestration:** Docker & Docker Compose
-- **Integrations:** Razorpay, Anthropic API (for AI actions)
+### Option A — One-Command Launch (Windows PowerShell)
 
-## Prerequisites
-
-- [Docker](https://www.docker.com/get-started) and Docker Compose
-- Node.js (if running frontend locally outside Docker)
-- Python 3.10+ (if running backend locally outside Docker)
-
-## Getting Started
-
-### 1. Environment Setup
-
-Copy the example environment file and configure your API keys:
-
-```bash
-cp .env.example .env
+```powershell
+.\start-demo.ps1
 ```
 
-Ensure you update the following keys in your `.env` file:
-- `SECRET_KEY`
-- `ANTHROPIC_API_KEY`
-- `SEED_RAZORPAY_KEY_ID`
-- `SEED_RAZORPAY_KEY_SECRET`
-- `SEED_RAZORPAY_WEBHOOK_SECRET`
+This starts:
+- **Frontend Console:** `http://127.0.0.1:5173`
+- **Backend API & Swagger:** `http://127.0.0.1:8000/docs`
 
-### 2. Run with Docker Compose
-
-The easiest way to run the entire stack (Database, Redis, Backend API, Celery Worker, and Frontend) is using Docker Compose:
+### Option B — Manual Launch
 
 ```bash
-docker-compose up --build
+# 1. Backend
+cd backend
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# 2. Frontend (in a second terminal)
+cd frontend
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-### 3. Access the Services
+> **Optional Environment Keys:** The prototype works with zero API keys in Demo Mode. To enable live Groq LLM tool selection or live Razorpay test links, set `GROQ_API_KEY`, `RAZORPAY_KEY_ID`, and `RAZORPAY_KEY_SECRET` in `backend/.env` and set `DEMO_MODE=false`.
 
-Once the containers are running, you can access the services at:
-- **Frontend Dashboard:** [http://localhost:5173](http://localhost:5173)
-- **Backend API Docs (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
+## Client Demo Flow
 
-## Project Structure
+1. **Overview (`/`):** Inspect the Recovery Ledger KPIs, active recovery queue, and diagnosis breakdown. Click **Run agent** on any open case to watch autonomous skill selection.
+2. **Simulate Failed Payment (Sidebar button or Checkout Lab `/checkout`):** Inject a live payment failure and jump directly into the diagnosed Risk Case.
+3. **Neural Voice Agent (`/voice-agent`):** Pick a case and an Indian voice persona (`Neerja`, `Prabhat`, `Swara`, or `Madhur`), click **Start recovery call**, listen to the live MP3 greeting, and respond via microphone or quick reply buttons to trigger `generate_upi_qr_intent`, `log_promise_to_pay`, or `offer_discount_link`.
+4. **Agent Skills (`/skills`):** Browse all 16 skills and test any skill directly against an open case.
+5. **Policies (`/policies`) & Audit Log (`/audit`):** Toggle between 24x7 demo guardrails and strict IST business hours, then click **Verify hash chain** to prove cryptographic audit integrity.
 
-- `/backend` - The FastAPI application, SQLAlchemy models, API routers, and Celery workers.
-- `/frontend` - The React/Vite dashboard for merchants to configure policies and view recovery metrics.
-- `docker-compose.yml` - Orchestrates the multi-container environment.
+## Tests
+
+```bash
+cd backend
+python -m pytest -v
+```
 
 ## License
 

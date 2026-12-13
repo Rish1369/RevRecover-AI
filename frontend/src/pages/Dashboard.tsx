@@ -1,58 +1,95 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Cell, PieChart, Pie, Legend,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from 'recharts'
-import { api, type RecoveryMetrics } from '../api/client'
+import { PhoneCall, Play, RefreshCw } from 'lucide-react'
+import { api, formatINR, type RecoveryMetrics, type RiskCase } from '../api/client'
+import StatusBadge from '../components/StatusBadge'
+import { useMerchant } from '../context/MerchantContext'
 
-const MERCHANT_ID = import.meta.env.VITE_MERCHANT_ID || ''
-
-const COLORS = ['#6366f1', '#10b981', '#f59e0b', '#f43f5e', '#06b6d4', '#a78bfa', '#fb923c']
-
-function paise(v: number) {
-  return `â‚¹${(v / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
-}
-
-function MetricTile({
-  label, value, sub, color, icon,
-}: { label: string; value: string | number; sub: string; color: string; icon: string }) {
-  return (
-    <div className="metric-tile" style={{ '--accent-color': color } as React.CSSProperties}>
-      <div style={{ fontSize: 22, marginBottom: 10 }}>{icon}</div>
-      <div className="metric-tile-label">{label}</div>
-      <div className="metric-tile-value" style={{ color }}>{value}</div>
-      <div className="metric-tile-sub">{sub}</div>
-    </div>
-  )
-}
+const CHART_SERIES = [
+  'var(--color-chart-1)',
+  'var(--color-chart-2)',
+  'var(--color-chart-3)',
+  'var(--color-chart-4)',
+  'var(--color-chart-5)',
+]
 
 export default function Dashboard() {
+  const { merchantId, loading: merchantLoading, error: merchantError, reloadMerchant, refreshTrigger, triggerRefresh, openSimulateModal } = useMerchant()
+  const navigate = useNavigate()
+
   const [metrics, setMetrics] = useState<RecoveryMetrics | null>(null)
+  const [activeCases, setActiveCases] = useState<RiskCase[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [days, setDays] = useState(30)
+  const [runningCaseId, setRunningCaseId] = useState<string | null>(null)
+
+  const loadData = useCallback(() => {
+    if (!merchantId) return
+    setLoading(true)
+    setError(null)
+    Promise.all([
+      api.metrics.recovery(merchantId, days),
+      api.cases.list(merchantId),
+    ])
+      .then(([m, list]) => {
+        setMetrics(m)
+        setActiveCases(
+          list.filter((c) => !['recovered', 'closed_unrecovered'].includes(c.status)).slice(0, 6),
+        )
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setLoading(false))
+  }, [merchantId, days])
 
   useEffect(() => {
-    if (!MERCHANT_ID) return
-    setLoading(true)
-    api.metrics.recovery(MERCHANT_ID, days)
-      .then(setMetrics)
-      .finally(() => setLoading(false))
-  }, [days])
+    loadData()
+  }, [loadData, refreshTrigger])
 
-  if (!MERCHANT_ID) {
+  async function handleQuickRun(caseId: string) {
+    if (!merchantId) return
+    setRunningCaseId(caseId)
+    try {
+      await api.cases.runAgent(merchantId, caseId)
+      triggerRefresh()
+    } finally {
+      setRunningCaseId(null)
+    }
+  }
+
+  if (merchantLoading) {
     return (
       <div className="page">
-        <div className="hero-banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-            <span style={{ fontSize: 28 }}>âš¡</span>
-            <div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-primary)' }}>RevRecover AI</div>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Autonomous Revenue Recovery Agent</div>
-            </div>
-          </div>
-          <p style={{ color: 'var(--accent-amber)', fontSize: 13, fontWeight: 500 }}>
-            âš  Set <code style={{ background: 'rgba(245,158,11,0.1)', padding: '1px 6px', borderRadius: 4, fontFamily: 'monospace' }}>VITE_MERCHANT_ID</code> in your <code style={{ fontFamily: 'monospace' }}>.env</code> to load live data.
-          </p>
+        <div className="stock-sheet stock-body section-stack">
+          <div className="skeleton" style={{ width: '35%' }} />
+          <div className="skeleton" style={{ width: '65%' }} />
+        </div>
+      </div>
+    )
+  }
+
+  if (merchantError || !merchantId) {
+    return (
+      <div className="page">
+        <div className="stock-sheet stock-body state-box">
+          <h2>Backend connection unavailable</h2>
+          <p>{merchantError || 'Could not reach the RevRecover API on port 8000.'}</p>
+          <button type="button" className="btn btn--ink" onClick={reloadMerchant}>
+            <RefreshCw size={15} aria-hidden="true" />
+            <span>Retry connection</span>
+          </button>
         </div>
       </div>
     )
@@ -60,185 +97,302 @@ export default function Dashboard() {
 
   return (
     <div className="page">
-      {/* Header */}
-      <div className="page-header flex-between mb-8">
+      <div className="page-header">
         <div>
-          <h1 className="page-title">Recovery Dashboard</h1>
-          <p className="page-subtitle">AI-powered revenue attribution &amp; intervention analytics</p>
+          <h1 className="page-title">Recovery ledger</h1>
+          <p className="page-subtitle">
+            Automated revenue attribution, live recovery queue, and agent skill telemetry
+          </p>
         </div>
-        <div className="flex-center gap-3">
-          <div className="flex-center gap-2" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-emerald)', boxShadow: '0 0 6px var(--accent-emerald)', animation: 'pulse-dot 2s infinite' }} />
-            Groq Â· Llama 3.3 live
+
+        <div className="page-actions">
+          <div className="groove" role="group" aria-label="Lookback period">
+            {[7, 30, 90].map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`groove-btn${days === d ? ' is-active' : ''}`}
+                onClick={() => setDays(d)}
+              >
+                {d} days
+              </button>
+            ))}
           </div>
-          <select
-            className="input"
-            style={{ width: 150 }}
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-          >
-            <option value={7}>Last 7 days</option>
-            <option value={30}>Last 30 days</option>
-            <option value={90}>Last 90 days</option>
-          </select>
+          <button type="button" className="btn btn--ink" onClick={openSimulateModal}>
+            Simulate failed payment
+          </button>
         </div>
       </div>
 
-      {loading && <div className="spinner" style={{ margin: '80px auto' }} />}
+      {error && (
+        <div className="notice-bar notice-bar--alert" style={{ marginBottom: 'var(--space-lg)' }} role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn--quiet btn--sm" onClick={loadData}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading && !metrics && (
+        <div className="section-stack">
+          <div className="board-band">
+            <div className="kpi-grid">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="kpi-cell">
+                  <div className="skeleton" style={{ width: '60%', opacity: 0.25 }} />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="stock-sheet stock-body">
+            <div className="skeleton" style={{ width: '100%', height: 180 }} />
+          </div>
+        </div>
+      )}
 
       {metrics && (
-        <>
-          {/* â”€â”€ Headline metrics â”€â”€ */}
-          <div className="metrics-grid">
-            <MetricTile
-              label="Revenue Recovered"
-              value={paise(metrics.total_recovered_paise)}
-              sub={`${metrics.recovered_cases} cases closed`}
-              color="var(--accent-emerald)"
-              icon="ðŸ’°"
-            />
-            <MetricTile
-              label="Recovery Rate"
-              value={`${metrics.recovery_rate_pct}%`}
-              sub={`${metrics.total_cases} total cases`}
-              color="var(--accent-indigo-light)"
-              icon="ðŸ“ˆ"
-            />
-            <MetricTile
-              label="Avg Recovery Time"
-              value={metrics.avg_recovery_days != null ? `${metrics.avg_recovery_days}d` : 'â€”'}
-              sub="attribution window 7d"
-              color="var(--accent-violet)"
-              icon="â±"
-            />
-            <MetricTile
-              label="Monitoring"
-              value={metrics.monitoring_cases}
-              sub="awaiting attribution"
-              color="var(--accent-amber)"
-              icon="ðŸ‘"
-            />
-            <MetricTile
-              label="Escalated"
-              value={metrics.escalated_cases}
-              sub="needs human review"
-              color="var(--accent-rose)"
-              icon="ðŸš¨"
-            />
-          </div>
-
-          {/* â”€â”€ Charts â”€â”€ */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
-            {/* Recovery by diagnosis */}
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <div className="card-title">Recovery by Diagnosis</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>Cases recovered vs total</div>
-                </div>
+        <div className="section-stack">
+          {/* Espresso-ink Board KPI Band */}
+          <section className="board-band" aria-label="Recovery summary">
+            <div className="kpi-grid">
+              <div className="kpi-cell">
+                <div className="kpi-label">Revenue recovered</div>
+                <div className="kpi-value kpi-value--accent">{formatINR(metrics.total_recovered_paise)}</div>
+                <div className="kpi-meta">{metrics.recovered_cases} cases settled</div>
               </div>
-              <div className="card-body">
-                <div className="chart-container">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={metrics.by_diagnosis} layout="vertical" margin={{ left: 8 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.08)" horizontal={false} />
-                      <XAxis type="number" tick={{ fontSize: 10, fill: '#475569' }} tickLine={false} axisLine={false} />
-                      <YAxis type="category" dataKey="diagnosis_code" tick={{ fontSize: 9.5, fill: '#475569' }} width={150} tickLine={false} axisLine={false} />
-                      <Tooltip
-                        contentStyle={{ background: '#0b0f1c', border: '1px solid rgba(99,102,241,0.25)', borderRadius: 10, fontSize: 12 }}
-                        formatter={(val, name) => [val, name === 'recovered' ? 'Recovered' : 'Total']}
-                      />
-                      <Bar dataKey="total" fill="rgba(99,102,241,0.2)" radius={[0, 4, 4, 0]} />
-                      <Bar dataKey="recovered" fill="#10b981" radius={[0, 4, 4, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+              <div className="kpi-cell">
+                <div className="kpi-label">Recovery rate</div>
+                <div className="kpi-value">{metrics.recovery_rate_pct}%</div>
+                <div className="kpi-meta">{metrics.total_cases} total cases</div>
+              </div>
+              <div className="kpi-cell">
+                <div className="kpi-label">Open at-risk balance</div>
+                <div className="kpi-value">{formatINR(metrics.total_at_risk_paise)}</div>
+                <div className="kpi-meta">{metrics.monitoring_cases} in monitoring</div>
+              </div>
+              <div className="kpi-cell">
+                <div className="kpi-label">Avg recovery time</div>
+                <div className="kpi-value">
+                  {metrics.avg_recovery_days != null ? `${metrics.avg_recovery_days}d` : '—'}
                 </div>
+                <div className="kpi-meta">7-day attribution window</div>
+              </div>
+              <div className="kpi-cell">
+                <div className="kpi-label">Human escalations</div>
+                <div className="kpi-value">{metrics.escalated_cases}</div>
+                <div className="kpi-meta">Awaiting specialist review</div>
               </div>
             </div>
+          </section>
 
-            {/* Interventions by tool */}
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <div className="card-title">Interventions by Tool</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>Agent action distribution</div>
-                </div>
-              </div>
-              <div className="card-body">
-                <div className="chart-container">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={metrics.by_tool}
-                        dataKey="count"
-                        nameKey="tool"
-                        cx="50%"
-                        cy="50%"
-                        outerRadius={95}
-                        innerRadius={52}
-                        paddingAngle={3}
-                        label={({ tool, percent }) =>
-                          percent > 0.05 ? `${tool.replace(/_/g, ' ')} ${(percent * 100).toFixed(0)}%` : ''
-                        }
-                        labelLine={false}
-                      >
-                        {metrics.by_tool.map((_, i) => (
-                          <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        contentStyle={{ background: '#0b0f1c', border: '1px solid rgba(99,102,241,0.25)', borderRadius: 10, fontSize: 12 }}
-                        formatter={(val: number, name: string) => [val, name.replace(/_/g, ' ')]}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* â”€â”€ Diagnosis breakdown table â”€â”€ */}
-          <div className="card">
-            <div className="card-header">
+          {/* Signature Live Recovery Queue */}
+          <section className="stock-sheet">
+            <div className="stock-header">
               <div>
-                <div className="card-title">Diagnosis Breakdown</div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>Performance by failure reason</div>
+                <h2 className="stock-title">Live recovery queue</h2>
+                <p className="stock-sub">Active cases ready for autonomous action or neural voice outreach</p>
               </div>
-              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{metrics.by_diagnosis.length} categories</span>
+              <button
+                type="button"
+                className="btn btn--card btn--sm"
+                onClick={() => navigate('/cases')}
+              >
+                View all cases
+              </button>
+            </div>
+
+            {activeCases.length === 0 ? (
+              <div className="state-box">
+                <p>No active open cases right now.</p>
+                <button type="button" className="btn btn--card" onClick={openSimulateModal}>
+                  Simulate failure
+                </button>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Customer</th>
+                      <th>Amount</th>
+                      <th>Diagnosis</th>
+                      <th>Status</th>
+                      <th>Attempts</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeCases.map((c) => (
+                      <tr
+                        key={c.id}
+                        className="is-clickable"
+                        onClick={() => navigate(`/cases/${c.id}`)}
+                      >
+                        <td>
+                          <div style={{ fontWeight: 500 }}>{c.customer_name ?? 'Customer'}</div>
+                          <div className="cell-muted">{c.customer_email ?? c.source_id}</div>
+                        </td>
+                        <td className="mono-figure">{formatINR(c.amount_paise)}</td>
+                        <td>
+                          <span className="mono-figure">{c.diagnosis_code ?? 'pending'}</span>
+                        </td>
+                        <td><StatusBadge status={c.status} /></td>
+                        <td className="mono-figure">{c.attempts_count}</td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <div className="flex-row">
+                            <button
+                              type="button"
+                              className="btn btn--card btn--sm"
+                              disabled={runningCaseId === c.id}
+                              aria-busy={runningCaseId === c.id}
+                              onClick={() => handleQuickRun(c.id)}
+                            >
+                              <Play size={13} aria-hidden="true" />
+                              <span>{runningCaseId === c.id ? 'Running…' : 'Run agent'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--quiet btn--sm"
+                              onClick={() => navigate(`/voice-agent?caseId=${c.id}`)}
+                            >
+                              <PhoneCall size={13} aria-hidden="true" />
+                              <span>Call</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Charts */}
+          <div className="grid-2">
+            <section className="stock-sheet">
+              <div className="stock-header">
+                <div>
+                  <h2 className="stock-title">Recovery by diagnosis</h2>
+                  <p className="stock-sub">Recovered cases compared against total volume</p>
+                </div>
+              </div>
+              <div className="stock-body">
+                {metrics.by_diagnosis.length === 0 ? (
+                  <div className="state-box"><p>No diagnosis data in this window.</p></div>
+                ) : (
+                  <div className="chart-box">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={metrics.by_diagnosis} layout="vertical" margin={{ left: 16 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" horizontal={false} />
+                        <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--color-muted)' }} tickLine={false} axisLine={false} />
+                        <YAxis
+                          type="category"
+                          dataKey="diagnosis_code"
+                          width={140}
+                          tick={{ fontSize: 11, fill: 'var(--color-ink-2)' }}
+                          tickLine={false}
+                          axisLine={false}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            background: 'var(--color-cotton)',
+                            border: '1px solid var(--color-rule-2)',
+                            borderRadius: 'var(--radius-input)',
+                            fontSize: 12,
+                          }}
+                        />
+                        <Bar dataKey="total" name="Total" fill="var(--color-chart-track)" radius={[0, 4, 4, 0]} />
+                        <Bar dataKey="recovered" name="Recovered" fill="var(--color-chart-3)" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <section className="stock-sheet">
+              <div className="stock-header">
+                <div>
+                  <h2 className="stock-title">Skill distribution</h2>
+                  <p className="stock-sub">Executed interventions across the 16-skill catalog</p>
+                </div>
+              </div>
+              <div className="stock-body">
+                {metrics.by_tool.length === 0 ? (
+                  <div className="state-box"><p>No executed skills in this window.</p></div>
+                ) : (
+                  <div className="chart-box">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={metrics.by_tool}
+                          dataKey="count"
+                          nameKey="tool"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={88}
+                          innerRadius={48}
+                          paddingAngle={3}
+                          label={({ tool, percent }) =>
+                            percent > 0.06 ? `${String(tool).replace(/_/g, ' ')} ${Math.round(percent * 100)}%` : ''
+                          }
+                          labelLine={false}
+                        >
+                          {metrics.by_tool.map((_, idx) => (
+                            <Cell key={idx} fill={CHART_SERIES[idx % CHART_SERIES.length]} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            background: 'var(--color-cotton)',
+                            border: '1px solid var(--color-rule-2)',
+                            borderRadius: 'var(--radius-input)',
+                            fontSize: 12,
+                          }}
+                          formatter={(val: number, name: string) => [val, name.replace(/_/g, ' ')]}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* Diagnosis Breakdown Table */}
+          <section className="stock-sheet">
+            <div className="stock-header">
+              <div>
+                <h2 className="stock-title">Diagnosis breakdown</h2>
+                <p className="stock-sub">Recovery conversion rate by failure signal</p>
+              </div>
+              <span className="cell-muted">{metrics.by_diagnosis.length} categories</span>
             </div>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Diagnosis Code</th>
-                    <th>Total Cases</th>
+                    <th>Diagnosis code</th>
+                    <th>Total cases</th>
                     <th>Recovered</th>
-                    <th>Recovery Rate</th>
+                    <th>Recovery rate</th>
                   </tr>
                 </thead>
                 <tbody>
                   {metrics.by_diagnosis.map((row) => (
-                    <tr key={row.diagnosis_code} style={{ cursor: 'default' }}>
-                      <td>
-                        <span className="font-mono" style={{ color: 'var(--accent-cyan)' }}>
-                          {row.diagnosis_code}
-                        </span>
+                    <tr key={row.diagnosis_code}>
+                      <td className="mono-figure">{row.diagnosis_code}</td>
+                      <td className="mono-figure">{row.total}</td>
+                      <td className="mono-figure" style={{ color: 'var(--color-recovered)', fontWeight: 500 }}>
+                        {row.recovered}
                       </td>
-                      <td>{row.total}</td>
-                      <td className="text-emerald" style={{ fontWeight: 600 }}>{row.recovered}</td>
                       <td>
-                        <div className="flex-center gap-3">
-                          <div className="progress-bar-bg">
-                            <div className="progress-bar-fill" style={{
-                              width: `${row.recovery_rate_pct}%`,
-                              background: row.recovery_rate_pct > 50
-                                ? 'linear-gradient(90deg,#10b981,#34d399)'
-                                : 'linear-gradient(90deg,#6366f1,#818cf8)',
-                            }} />
+                        <div className="flex-row">
+                          <div className="progress-track">
+                            <div className="progress-fill" style={{ width: `${row.recovery_rate_pct}%` }} />
                           </div>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', minWidth: 32 }}>
-                            {row.recovery_rate_pct}%
-                          </span>
+                          <span className="mono-figure">{row.recovery_rate_pct}%</span>
                         </div>
                       </td>
                     </tr>
@@ -246,8 +400,8 @@ export default function Dashboard() {
                 </tbody>
               </table>
             </div>
-          </div>
-        </>
+          </section>
+        </div>
       )}
     </div>
   )

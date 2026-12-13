@@ -1,30 +1,47 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { formatDistanceToNow } from 'date-fns'
-import { api, type RiskCase } from '../api/client'
+import { Plus, RefreshCw } from 'lucide-react'
+import { api, formatINR, type RiskCase } from '../api/client'
 import StatusBadge from '../components/StatusBadge'
+import { useMerchant } from '../context/MerchantContext'
 
-const MERCHANT_ID = import.meta.env.VITE_MERCHANT_ID || ''
-
-const STATUS_FILTERS = ['all', 'detected', 'diagnosed', 'monitoring', 'recovered', 'escalated', 'closed_unrecovered']
+const STATUS_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'diagnosed', label: 'Diagnosed' },
+  { id: 'monitoring', label: 'Monitoring' },
+  { id: 'recovered', label: 'Recovered' },
+  { id: 'escalated', label: 'Escalated' },
+  { id: 'closed_unrecovered', label: 'Closed' },
+]
 
 export default function Cases() {
+  const { merchantId, refreshTrigger, openSimulateModal } = useMerchant()
   const navigate = useNavigate()
+
   const [cases, setCases] = useState<RiskCase[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState('all')
   const [search, setSearch] = useState('')
 
-  useEffect(() => {
-    if (!MERCHANT_ID) return
+  const loadCases = useCallback(() => {
+    if (!merchantId) return
     setLoading(true)
-    api.cases.list(MERCHANT_ID, statusFilter !== 'all' ? { status: statusFilter } : {})
+    setError(null)
+    api.cases
+      .list(merchantId, statusFilter !== 'all' ? { status: statusFilter } : {})
       .then(setCases)
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoading(false))
-  }, [statusFilter])
+  }, [merchantId, statusFilter])
+
+  useEffect(() => {
+    loadCases()
+  }, [loadCases, refreshTrigger])
 
   const filtered = cases.filter((c) => {
-    if (!search) return true
+    if (!search.trim()) return true
     const q = search.toLowerCase()
     return (
       c.source_id?.toLowerCase().includes(q) ||
@@ -37,42 +54,76 @@ export default function Cases() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1 className="page-title">Risk Cases</h1>
-        <p className="page-subtitle">All active and historical revenue recovery cases</p>
+        <div>
+          <h1 className="page-title">Risk cases</h1>
+          <p className="page-subtitle">Active and historical revenue recovery cases</p>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="btn btn--ink" onClick={openSimulateModal}>
+            <Plus size={15} aria-hidden="true" />
+            <span>Simulate failed payment</span>
+          </button>
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex-center gap-2 mb-6" style={{ flexWrap: 'wrap' }}>
-        <input
-          className="input"
-          placeholder="Search by customer, source ID, diagnosis…"
-          style={{ maxWidth: 320 }}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <div className="flex-center gap-2">
-          {STATUS_FILTERS.map((s) => (
+      <div className="flex-between" style={{ marginBottom: 'var(--space-md)' }}>
+        <div style={{ flex: '1 1 280px', maxWidth: 340 }}>
+          <label className="visually-hidden" htmlFor="cases-search">Search cases</label>
+          <input
+            id="cases-search"
+            className="input"
+            placeholder="Search customer, source ID, or diagnosis…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        <div className="groove" role="group" aria-label="Filter by case status">
+          {STATUS_FILTERS.map((f) => (
             <button
-              key={s}
-              className={`btn ${statusFilter === s ? 'btn-primary' : 'btn-ghost'}`}
-              style={{ fontSize: 12, padding: '6px 12px' }}
-              onClick={() => setStatusFilter(s)}
+              key={f.id}
+              type="button"
+              className={`groove-btn${statusFilter === f.id ? ' is-active' : ''}`}
+              onClick={() => setStatusFilter(f.id)}
             >
-              {s === 'all' ? 'All' : s.replace(/_/g, ' ')}
+              {f.label}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="card">
-        {loading && <div className="spinner" style={{ margin: '40px auto' }} />}
-        {!loading && (
+      {error && (
+        <div className="notice-bar notice-bar--alert" style={{ marginBottom: 'var(--space-md)' }} role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn--quiet btn--sm" onClick={loadCases}>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      <div className="stock-sheet">
+        {loading ? (
+          <div className="stock-body section-stack">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="skeleton" style={{ width: '100%' }} />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="state-box">
+            <p>No cases match this filter.</p>
+            <button type="button" className="btn btn--card" onClick={openSimulateModal}>
+              Simulate failure
+            </button>
+          </div>
+        ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Source</th>
                   <th>Customer</th>
+                  <th>Amount</th>
                   <th>Diagnosis</th>
                   <th>Status</th>
                   <th>Attempts</th>
@@ -80,58 +131,30 @@ export default function Cases() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.length === 0 && (
-                  <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 40 }}>
-                      No cases found
-                    </td>
-                  </tr>
-                )}
                 {filtered.map((c) => (
-                  <tr key={c.id} onClick={() => navigate(`/cases/${c.id}`)}>
+                  <tr
+                    key={c.id}
+                    className="is-clickable"
+                    onClick={() => navigate(`/cases/${c.id}`)}
+                  >
                     <td>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 2 }}>
-                        {c.source_type.replace(/_/g, ' ')}
-                      </div>
-                      <div className="td-mono truncate" style={{ maxWidth: 140 }}>
-                        {c.source_id ?? '—'}
-                      </div>
+                      <div style={{ fontWeight: 500 }}>{c.source_type.replace(/_/g, ' ')}</div>
+                      <div className="mono-figure cell-muted">{c.source_id ?? '—'}</div>
                     </td>
                     <td>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>{c.customer_name ?? '—'}</div>
-                      <div className="td-muted">{c.customer_email ?? ''}</div>
+                      <div style={{ fontWeight: 500 }}>{c.customer_name ?? '—'}</div>
+                      <div className="cell-muted">{c.customer_email ?? ''}</div>
                     </td>
+                    <td className="mono-figure">{formatINR(c.amount_paise)}</td>
                     <td>
-                      {c.diagnosis_code ? (
-                        <div>
-                          <div className="font-mono" style={{ color: 'var(--accent-cyan)', fontSize: 11 }}>
-                            {c.diagnosis_code}
-                          </div>
-                          {c.diagnosis_confidence != null && (
-                            <div className="td-muted">
-                              {(c.diagnosis_confidence * 100).toFixed(0)}% conf.
-                            </div>
-                          )}
-                        </div>
-                      ) : '—'}
+                      <div className="mono-figure">{c.diagnosis_code ?? '—'}</div>
+                      {c.diagnosis_confidence != null && (
+                        <div className="cell-muted">{Math.round(c.diagnosis_confidence * 100)}% confidence</div>
+                      )}
                     </td>
                     <td><StatusBadge status={c.status} /></td>
-                    <td style={{ textAlign: 'center' }}>
-                      <span style={{
-                        display: 'inline-block',
-                        width: 24, height: 24,
-                        borderRadius: '50%',
-                        background: 'rgba(99,102,241,0.15)',
-                        lineHeight: '24px',
-                        textAlign: 'center',
-                        fontSize: 12,
-                        fontWeight: 700,
-                        color: 'var(--accent-indigo-light)',
-                      }}>
-                        {c.attempts_count}
-                      </span>
-                    </td>
-                    <td className="td-muted">
+                    <td className="mono-figure">{c.attempts_count}</td>
+                    <td className="cell-muted">
                       {formatDistanceToNow(new Date(c.created_at), { addSuffix: true })}
                     </td>
                   </tr>

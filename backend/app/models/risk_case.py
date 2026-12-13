@@ -2,9 +2,8 @@ import uuid
 from typing import TYPE_CHECKING
 from datetime import datetime, timezone
 
-from sqlalchemy import String, Integer, Float, DateTime, ForeignKey, Enum as SAEnum
+from sqlalchemy import String, Integer, Float, DateTime, ForeignKey, Uuid, Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.dialects.postgresql import UUID
 
 from app.core.db import Base
 
@@ -35,18 +34,19 @@ class RiskCase(Base):
     __tablename__ = "risk_cases"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     merchant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
+        Uuid(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
     )
     customer_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("customers.id"), nullable=True, index=True
+        Uuid(as_uuid=True), ForeignKey("customers.id"), nullable=True, index=True
     )
     source_type: Mapped[str] = mapped_column(
-        SAEnum(*SOURCE_TYPES, name="risk_source_type"), nullable=False
+        SAEnum(*SOURCE_TYPES, name="risk_source_type", native_enum=False), nullable=False
     )
     source_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    amount_paise: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Diagnosis
     diagnosis_code: Mapped[str | None] = mapped_column(String(64))
@@ -54,7 +54,7 @@ class RiskCase(Base):
 
     risk_score: Mapped[float | None] = mapped_column(Float)
     status: Mapped[str] = mapped_column(
-        SAEnum(*RISK_CASE_STATUSES, name="risk_case_status"),
+        SAEnum(*RISK_CASE_STATUSES, name="risk_case_status", native_enum=False),
         nullable=False,
         default="detected",
     )

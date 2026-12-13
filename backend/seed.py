@@ -20,34 +20,17 @@ from app.models.merchant import Merchant
 from app.models.customer import Customer
 from app.models.policy import Policy
 
+from app.services.skills import DEFAULT_PLAYBOOK
+
 settings = get_settings()
 
-# ── Default diagnosis → tool playbook ────────────────────────────────────────
-DEFAULT_PLAYBOOK = {
-    "insufficient_funds":       ["create_payment_link", "send_recovery_email", "send_recovery_sms"],
-    "card_expired":             ["send_recovery_email", "send_recovery_sms"],
-    "bank_declined":            ["create_payment_link", "send_recovery_email"],
-    "technical_error":          ["create_payment_link", "send_recovery_email"],
-    "customer_cancelled":       ["send_recovery_email", "log_promise_to_pay", "escalate_to_human"],
-    "price_hesitation":         ["offer_discount_link", "create_payment_link", "send_recovery_email"],
-    "payment_method_friction":  ["create_payment_link", "send_recovery_sms"],
-    "repeat_abandoner":         ["send_recovery_email", "log_promise_to_pay"],
-    "first_time_failure":       ["create_payment_link", "send_recovery_email"],
-    "recurring_failure":        ["send_recovery_email", "offer_payment_plan"],
-    "mandate_expired":          ["send_mandate_update_link"],
-    "early_overdue":            ["resend_invoice", "send_recovery_email"],
-    "chronic_late_payer":       ["offer_payment_plan", "escalate_to_human"],
-    "disputed_likely":          ["escalate_to_human"],
-    "_default":                 ["send_recovery_email", "escalate_to_human"],
-}
-
 DEFAULT_POLICIES = {
-    "max_actions_per_case":    {"v": 3},
+    "max_actions_per_case":    {"v": 5},
     "cooldown_hours":          {"v": 4},
-    "contact_hours_start":     {"v": 9},
-    "contact_hours_end":       {"v": 21},
-    "max_discount_pct":        {"v": 10},
-    "max_agent_spend_per_day": {"v": 10.0},  # USD
+    "contact_hours_start":     {"v": 0},
+    "contact_hours_end":       {"v": 24},
+    "max_discount_pct":        {"v": 15},
+    "max_agent_spend_per_day": {"v": 25.0},  # USD
     "dnc_respect":             {"v": True},
     "diagnosis_playbook":      DEFAULT_PLAYBOOK,
 }

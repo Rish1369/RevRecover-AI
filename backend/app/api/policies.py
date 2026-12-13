@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text
+from sqlalchemy import select
 
-from app.core.db import get_db
+from app.core.db import get_db, set_rls_context
 from app.models.policy import Policy
 
 router = APIRouter(prefix="/policies", tags=["policies"])
@@ -32,9 +32,7 @@ async def list_policies(
     merchant_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
 ):
-    await session.execute(
-        text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'")
-    )
+    await set_rls_context(session, merchant_id)
     result = await session.execute(
         select(Policy).where(Policy.merchant_id == merchant_id).order_by(Policy.key)
     )
@@ -49,9 +47,7 @@ async def upsert_policy(
     session: AsyncSession = Depends(get_db),
 ):
     """Create or update a policy value for the merchant."""
-    await session.execute(
-        text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'")
-    )
+    await set_rls_context(session, merchant_id)
     result = await session.execute(
         select(Policy).where(Policy.merchant_id == merchant_id, Policy.key == key)
     )

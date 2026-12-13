@@ -2,9 +2,8 @@ import uuid
 from datetime import datetime, timezone, date
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String, BigInteger, DateTime, Date, ForeignKey
+from sqlalchemy import String, BigInteger, DateTime, Date, ForeignKey, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.dialects.postgresql import UUID
 
 from app.core.db import Base
 
@@ -17,14 +16,14 @@ class Invoice(Base):
     __tablename__ = "invoices"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     merchant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
+        Uuid(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
     )
     razorpay_invoice_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     customer_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("customers.id"), nullable=True
+        Uuid(as_uuid=True), ForeignKey("customers.id"), nullable=True
     )
     amount: Mapped[int] = mapped_column(BigInteger)       # in paise
     amount_paid: Mapped[int] = mapped_column(BigInteger, default=0)

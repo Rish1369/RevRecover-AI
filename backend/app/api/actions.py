@@ -6,9 +6,9 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, text
+from sqlalchemy import select, desc
 
-from app.core.db import get_db
+from app.core.db import get_db, set_rls_context
 from app.models.agent_action import AgentAction
 
 router = APIRouter(prefix="/actions", tags=["actions"])
@@ -36,9 +36,7 @@ async def list_actions_for_case(
     limit: int = Query(default=50, le=200),
     session: AsyncSession = Depends(get_db),
 ):
-    await session.execute(
-        text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'")
-    )
+    await set_rls_context(session, merchant_id)
     result = await session.execute(
         select(AgentAction)
         .where(

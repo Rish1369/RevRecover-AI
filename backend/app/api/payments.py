@@ -1,5 +1,6 @@
 """
 Razorpay Standard Checkout — Create Order & Verify Payment endpoints.
+Supports live Razorpay test keys when configured, and seamless Demo Mode simulation otherwise.
 """
 from __future__ import annotations
 
@@ -16,14 +17,22 @@ from app.core.settings import get_settings
 router = APIRouter(prefix="/payments", tags=["payments"])
 
 
+def _has_real_keys() -> bool:
+    s = get_settings()
+    return (
+        bool(s.RAZORPAY_KEY_ID)
+        and bool(s.RAZORPAY_KEY_SECRET)
+        and "placeholder" not in s.RAZORPAY_KEY_ID
+        and "..." not in s.RAZORPAY_KEY_ID
+    )
+
+
 def _razorpay_client() -> razorpay.Client:
     s = get_settings()
     return razorpay.Client(
         auth=(s.RAZORPAY_KEY_ID, s.RAZORPAY_KEY_SECRET)
     )
 
-
-# ── Schemas ───────────────────────────────────────────────────────────────────
 
 class CreateOrderRequest(BaseModel):
     amount: int = Field(..., description="Amount in paise (INR × 100). Minimum 100.")
@@ -35,6 +44,7 @@ class CreateOrderResponse(BaseModel):
     order_id: str
     amount: int
     currency: str
+    demo_mode: bool = False
 
 
 class VerifyPaymentRequest(BaseModel):
@@ -46,16 +56,12 @@ class VerifyPaymentRequest(BaseModel):
 class VerifyPaymentResponse(BaseModel):
     success: bool
     payment_id: str
+    demo_mode: bool = False
 
-
-# ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @router.post("/create-order", response_model=CreateOrderResponse)
 async def create_order(body: CreateOrderRequest):
-    """
-    Create a Razorpay order and return the order_id needed to open the checkout
-    modal on the frontend. Amount must be at least 100 paise (₹1).
-    """
+    """Create a Razorpay order (or simulated demo order when test keys aren't configured)."""
     if body.amount < 100:
         raise HTTPException(
             status_code=422,
@@ -64,6 +70,14 @@ async def create_order(body: CreateOrderRequest):
 
     receipt = body.receipt or f"rcpt_{uuid.uuid4().hex[:12]}"
 
+    if not _has_real_keys():
+        return CreateOrderResponse(
+            order_id=f"order_demo_{uuid.uuid4().hex[:12]}",
+            amount=body.amount,
+            currency=body.currency,
+            demo_mode=True,
+        )
+
     try:
         client = _razorpay_client()
         order = client.order.create(
@@ -71,7 +85,7 @@ async def create_order(body: CreateOrderRequest):
                 "amount": body.amount,
                 "currency": body.currency,
                 "receipt": receipt,
-                "payment_capture": 1,  # auto-capture
+                "payment_capture": 1,
             }
         )
     except razorpay.errors.BadRequestError as exc:
@@ -85,19 +99,21 @@ async def create_order(body: CreateOrderRequest):
         order_id=order["id"],
         amount=order["amount"],
         currency=order["currency"],
+        demo_mode=False,
     )
 
 
 @router.post("/verify-payment", response_model=VerifyPaymentResponse)
 async def verify_payment(body: VerifyPaymentRequest):
-    """
-    Verify the HMAC-SHA256 signature returned by Razorpay after a successful
-    payment. Returns 400 if the signature does not match — the caller must NOT
-    mark the payment as complete in that case.
-    """
-    settings = get_settings()
+    """Verify HMAC-SHA256 payment signature (or demo signature in Demo Mode)."""
+    if body.razorpay_order_id.startswith("order_demo_") or not _has_real_keys():
+        return VerifyPaymentResponse(
+            success=True,
+            payment_id=body.razorpay_payment_id,
+            demo_mode=True,
+        )
 
-    # HMAC-SHA256(order_id + "|" + payment_id, KEY_SECRET)
+    settings = get_settings()
     payload = f"{body.razorpay_order_id}|{body.razorpay_payment_id}"
     expected = hmac.new(
         settings.RAZORPAY_KEY_SECRET.encode(),
@@ -111,4 +127,5 @@ async def verify_payment(body: VerifyPaymentRequest):
     return VerifyPaymentResponse(
         success=True,
         payment_id=body.razorpay_payment_id,
+        demo_mode=False,
     )

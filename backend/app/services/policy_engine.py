@@ -34,13 +34,20 @@ from app.services.audit import append_audit
 logger = logging.getLogger(__name__)
 
 # Tools that are subject to contact-hours restrictions
-CONTACT_HOUR_TOOLS = {"send_recovery_email", "send_recovery_sms"}
+CONTACT_HOUR_TOOLS = {
+    "send_recovery_email",
+    "send_recovery_sms",
+    "send_whatsapp_nudges",
+    "place_voice_recovery_call",
+}
 
 # Tools that require human approval (never auto-executed)
 REQUIRES_HUMAN_APPROVAL = {"offer_payment_plan"}
 
 # Mandate re-charge is always blocked (UPI Autopay compliance)
 MANDATE_IMMEDIATE_RECHARGE_TOOLS = {"trigger_mandate_charge"}
+
+IST_OFFSET = timedelta(hours=5, minutes=30)
 
 
 @dataclass
@@ -78,10 +85,10 @@ async def check_policy(
     Writes a pass/fail audit entry for every check.
     """
 
-    async def _audit(action: str, detail: str, target: str | None = None):
+    async def _audit(action: str, detail: str, target_id: str | None = None):
         await append_audit(
             session, merchant_id, actor=actor,
-            action=action, target_id=target, detail=detail
+            action=action, target_id=target_id, detail=detail
         )
 
     # ── 1. DNC check ─────────────────────────────────────────────────────────
@@ -157,46 +164,50 @@ async def check_policy(
     # ── 5. Cooldown check ─────────────────────────────────────────────────────
     if customer:
         cooldown_hours = float(await _get_policy(session, merchant_id, "cooldown_hours", 4.0))
-        since = datetime.now(timezone.utc) - timedelta(hours=cooldown_hours)
-        recent_result = await session.execute(
-            select(AgentAction)
-            .join(RiskCase, AgentAction.risk_case_id == RiskCase.id)
-            .where(
-                RiskCase.customer_id == customer.id,
-                AgentAction.merchant_id == merchant_id,
-                AgentAction.created_at >= since,
-                AgentAction.status.in_(["executed", "approved"]),
+        if cooldown_hours > 0:
+            since = datetime.now(timezone.utc) - timedelta(hours=cooldown_hours)
+            recent_result = await session.execute(
+                select(AgentAction)
+                .join(RiskCase, AgentAction.risk_case_id == RiskCase.id)
+                .where(
+                    RiskCase.customer_id == customer.id,
+                    AgentAction.merchant_id == merchant_id,
+                    AgentAction.created_at >= since,
+                    AgentAction.status.in_(["executed", "approved"]),
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
-        recent = recent_result.scalar_one_or_none()
-        if recent:
-            next_ok = recent.created_at + timedelta(hours=cooldown_hours)
-            await _audit(
-                "policy.cooldown_block",
-                f"Cooldown active: last touch at {recent.created_at.isoformat()}; next allowed after {next_ok.isoformat()}",
-                target_id=str(risk_case.id),
-            )
-            return PolicyResult(
-                False,
-                f"Cooldown: next action allowed after {next_ok.isoformat()}",
-                "denied",
-            )
+            recent = recent_result.scalar_one_or_none()
+            if recent:
+                recent_at = recent.created_at
+                if recent_at.tzinfo is None:
+                    recent_at = recent_at.replace(tzinfo=timezone.utc)
+                next_ok = recent_at + timedelta(hours=cooldown_hours)
+                await _audit(
+                    "policy.cooldown_block",
+                    f"Cooldown active: last touch at {recent_at.isoformat()}; next allowed after {next_ok.isoformat()}",
+                    target_id=str(risk_case.id),
+                )
+                return PolicyResult(
+                    False,
+                    f"Cooldown: next action allowed after {next_ok.isoformat()}",
+                    "denied",
+                )
 
-    # ── 6. Contact hours check (SMS / email) ──────────────────────────────────
+    # ── 6. Contact hours check (SMS / email / WhatsApp / Voice in IST) ────────
     if tool_name in CONTACT_HOUR_TOOLS:
-        now_hour = datetime.now(timezone.utc).hour  # assumes IST offset handled by merchant config
+        now_hour = (datetime.now(timezone.utc) + IST_OFFSET).hour
         start = int(await _get_policy(session, merchant_id, "contact_hours_start", 9))
         end = int(await _get_policy(session, merchant_id, "contact_hours_end", 21))
         if not (start <= now_hour < end):
             await _audit(
                 "policy.contact_hours_block",
-                f"Tool '{tool_name}' blocked at {now_hour}h UTC (window {start}–{end}h)",
+                f"Tool '{tool_name}' blocked at {now_hour}h IST (window {start}–{end}h)",
                 target_id=str(risk_case.id),
             )
             return PolicyResult(
                 False,
-                f"Contact hours: '{tool_name}' not permitted at {now_hour}h UTC (allowed {start}–{end}h)",
+                f"Contact hours: '{tool_name}' not permitted at {now_hour}h IST (allowed {start}–{end}h)",
                 "denied",
             )
 

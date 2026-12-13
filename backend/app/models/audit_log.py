@@ -2,9 +2,8 @@ import uuid
 from typing import TYPE_CHECKING
 from datetime import datetime, timezone
 
-from sqlalchemy import String, DateTime, ForeignKey, Text
+from sqlalchemy import String, DateTime, ForeignKey, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.dialects.postgresql import UUID
 
 from app.core.db import Base
 
@@ -24,10 +23,10 @@ class AuditLog(Base):
     __tablename__ = "audit_log"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     merchant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
+        Uuid(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
     )
     actor: Mapped[str] = mapped_column(String(128), nullable=False)  # "agent" | "system" | "human:<id>"
     action: Mapped[str] = mapped_column(String(256), nullable=False)

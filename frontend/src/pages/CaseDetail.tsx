@@ -1,165 +1,385 @@
-import { useEffect, useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { formatDistanceToNow, format } from 'date-fns'
-import { api, type RiskCase, type AgentAction, type AuditEntry } from '../api/client'
-import StatusBadge from '../components/StatusBadge'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { format, formatDistanceToNow } from 'date-fns'
+import { ArrowLeft, CheckCircle2, PhoneCall, Play, Sparkles } from 'lucide-react'
+import {
+  api,
+  formatINR,
+  resolveAudioUrl,
+  type AgentAction,
+  type AuditEntry,
+  type RiskCase,
+  type SkillItem,
+} from '../api/client'
 import AuditTimeline from '../components/AuditTimeline'
-
-const MERCHANT_ID = import.meta.env.VITE_MERCHANT_ID || ''
+import StatusBadge from '../components/StatusBadge'
+import { useMerchant } from '../context/MerchantContext'
 
 export default function CaseDetail() {
   const { caseId } = useParams<{ caseId: string }>()
   const navigate = useNavigate()
+  const { merchantId, triggerRefresh } = useMerchant()
+
   const [riskCase, setRiskCase] = useState<RiskCase | null>(null)
   const [actions, setActions] = useState<AgentAction[]>([])
   const [audit, setAudit] = useState<AuditEntry[]>([])
+  const [skills, setSkills] = useState<SkillItem[]>([])
+  const [selectedSkill, setSelectedSkill] = useState('generate_upi_qr_intent')
   const [loading, setLoading] = useState(true)
-  const [escalating, setEscalating] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const loadDetail = useCallback(() => {
+    if (!merchantId || !caseId) return
+    setLoading(true)
+    Promise.all([
+      api.cases.get(merchantId, caseId),
+      api.actions.listForCase(merchantId, caseId),
+      api.audit.list(merchantId),
+      api.skills.list(merchantId),
+    ])
+      .then(([c, a, au, sk]) => {
+        setRiskCase(c)
+        setActions(a)
+        setAudit(au.filter((e) => e.target_id === caseId))
+        setSkills(sk.skills)
+      })
+      .finally(() => setLoading(false))
+  }, [merchantId, caseId])
 
   useEffect(() => {
-    if (!MERCHANT_ID || !caseId) return
-    Promise.all([
-      api.cases.get(MERCHANT_ID, caseId),
-      api.actions.listForCase(MERCHANT_ID, caseId),
-      api.audit.list(MERCHANT_ID),
-    ]).then(([c, a, au]) => {
-      setRiskCase(c)
-      setActions(a)
-      // filter audit entries to this case
-      setAudit(au.filter((e) => e.target_id === caseId))
-    }).finally(() => setLoading(false))
-  }, [caseId])
+    loadDetail()
+  }, [loadDetail])
 
-  const handleEscalate = async () => {
-    if (!riskCase || !MERCHANT_ID) return
-    setEscalating(true)
+  async function handleRunAgent() {
+    if (!merchantId || !riskCase) return
+    setBusy('agent')
+    setNotice(null)
     try {
-      await api.cases.escalate(MERCHANT_ID, riskCase.id)
-      setRiskCase({ ...riskCase, status: 'escalated' })
+      const res = await api.cases.runAgent(merchantId, riskCase.id)
+      setNotice({
+        ok: res.action.status === 'executed',
+        text: `Agent ran ${res.action.tool_name.replace(/_/g, ' ')} (${res.action.status}).`,
+      })
+      triggerRefresh()
+      loadDetail()
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) })
     } finally {
-      setEscalating(false)
+      setBusy(null)
     }
   }
 
-  if (loading) return <div className="page"><div className="spinner" style={{ margin: '60px auto' }} /></div>
-  if (!riskCase) return <div className="page"><p className="text-muted">Case not found</p></div>
+  async function handleExecuteSkill() {
+    if (!merchantId || !riskCase || !selectedSkill) return
+    setBusy('skill')
+    setNotice(null)
+    try {
+      const res = await api.cases.executeSkill(merchantId, riskCase.id, selectedSkill)
+      setNotice({
+        ok: res.action.status === 'executed',
+        text: `Skill ${selectedSkill.replace(/_/g, ' ')} finished with status: ${res.action.status}.`,
+      })
+      triggerRefresh()
+      loadDetail()
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleMarkRecovered() {
+    if (!merchantId || !riskCase) return
+    setBusy('recover')
+    try {
+      await api.cases.markRecovered(merchantId, riskCase.id)
+      setNotice({ ok: true, text: `Attributed ${formatINR(riskCase.amount_paise)} to the recovery ledger.` })
+      triggerRefresh()
+      loadDetail()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleEscalate() {
+    if (!merchantId || !riskCase) return
+    setBusy('escalate')
+    try {
+      await api.cases.escalate(merchantId, riskCase.id)
+      triggerRefresh()
+      loadDetail()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="page">
+        <div className="stock-sheet stock-body section-stack">
+          <div className="skeleton" style={{ width: '40%' }} />
+          <div className="skeleton" style={{ width: '100%', height: 140 }} />
+        </div>
+      </div>
+    )
+  }
+
+  if (!riskCase) {
+    return (
+      <div className="page">
+        <div className="stock-sheet stock-body state-box">
+          <p>Case not found.</p>
+          <button type="button" className="btn btn--card" onClick={() => navigate('/cases')}>
+            Back to cases
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const isTerminal = ['recovered', 'closed_unrecovered'].includes(riskCase.status)
 
   return (
-    <div className="page">
-      {/* Header */}
-      <div className="page-header flex-center" style={{ justifyContent: 'space-between' }}>
+    <div className="page section-stack">
+      <div className="page-header">
         <div>
-          <button className="btn btn-ghost mb-4" style={{ fontSize: 12 }} onClick={() => navigate('/cases')}>
-            ← Back to Cases
+          <button
+            type="button"
+            className="btn btn--quiet btn--sm"
+            style={{ marginBottom: 'var(--space-sm)' }}
+            onClick={() => navigate('/cases')}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Back to cases</span>
           </button>
-          <h1 className="page-title">
-            Case: <span className="font-mono" style={{ fontSize: 18 }}>{riskCase.id.slice(0, 8)}…</span>
-          </h1>
+          <div className="flex-row">
+            <h1 className="page-title">
+              {riskCase.customer_name ?? 'Customer'} ({formatINR(riskCase.amount_paise)})
+            </h1>
+            <StatusBadge status={riskCase.status} />
+            {riskCase.status === 'recovered' && <span className="paid-stamp">Recovered</span>}
+          </div>
           <p className="page-subtitle">
-            {riskCase.source_type.replace(/_/g, ' ')} · created {formatDistanceToNow(new Date(riskCase.created_at), { addSuffix: true })}
+            {riskCase.source_type.replace(/_/g, ' ')}, created {formatDistanceToNow(new Date(riskCase.created_at), { addSuffix: true })}
           </p>
         </div>
-        <div className="flex-center gap-2">
-          <StatusBadge status={riskCase.status} />
-          {!['recovered', 'closed_unrecovered', 'escalated'].includes(riskCase.status) && (
-            <button className="btn btn-danger" onClick={handleEscalate} disabled={escalating}>
-              {escalating ? 'Escalating…' : 'Escalate to Human'}
-            </button>
+
+        <div className="page-actions">
+          {!isTerminal && (
+            <>
+              <button
+                type="button"
+                className="btn btn--ink"
+                disabled={busy !== null}
+                aria-busy={busy === 'agent'}
+                onClick={handleRunAgent}
+              >
+                <Sparkles size={15} aria-hidden="true" />
+                <span>{busy === 'agent' ? 'Running agent…' : 'Run AI agent'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn--card"
+                onClick={() => navigate(`/voice-agent?caseId=${riskCase.id}`)}
+              >
+                <PhoneCall size={15} aria-hidden="true" />
+                <span>Launch voice call</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn--card"
+                disabled={busy !== null}
+                onClick={handleMarkRecovered}
+              >
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>Mark recovered</span>
+              </button>
+              {riskCase.status !== 'escalated' && (
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  disabled={busy !== null}
+                  onClick={handleEscalate}
+                >
+                  Escalate
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
-      {/* Case summary */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
-        <div className="card card-body">
-          <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 16, color: 'var(--text-muted)' }}>CASE INFO</h3>
-          <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '10px 16px', fontSize: 13 }}>
-            <dt style={{ color: 'var(--text-muted)' }}>Source Type</dt>
-            <dd>{riskCase.source_type}</dd>
-            <dt style={{ color: 'var(--text-muted)' }}>Source ID</dt>
-            <dd className="font-mono">{riskCase.source_id ?? '—'}</dd>
-            <dt style={{ color: 'var(--text-muted)' }}>Diagnosis</dt>
-            <dd style={{ color: 'var(--accent-cyan)' }}>{riskCase.diagnosis_code ?? '—'}</dd>
-            <dt style={{ color: 'var(--text-muted)' }}>Confidence</dt>
-            <dd>{riskCase.diagnosis_confidence != null ? `${(riskCase.diagnosis_confidence * 100).toFixed(0)}%` : '—'}</dd>
-            <dt style={{ color: 'var(--text-muted)' }}>Attempts</dt>
-            <dd>{riskCase.attempts_count}</dd>
-            <dt style={{ color: 'var(--text-muted)' }}>Resolved</dt>
+      {notice && (
+        <div className={`notice-bar ${notice.ok ? 'notice-bar--ok' : 'notice-bar--alert'}`} role="status">
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      {/* Case & Customer Summary */}
+      <div className="grid-2">
+        <section className="stock-sheet stock-body">
+          <h2 className="stock-title" style={{ marginBottom: 'var(--space-md)' }}>Case record</h2>
+          <dl className="kv-list">
+            <dt>Case ID</dt>
+            <dd className="mono-figure">{riskCase.id}</dd>
+            <dt>Amount at risk</dt>
+            <dd className="mono-figure">{formatINR(riskCase.amount_paise)}</dd>
+            <dt>Source reference</dt>
+            <dd className="mono-figure">{riskCase.source_id ?? '—'}</dd>
+            <dt>Diagnosis</dt>
+            <dd className="mono-figure">{riskCase.diagnosis_code ?? '—'}</dd>
+            <dt>Confidence</dt>
+            <dd className="mono-figure">
+              {riskCase.diagnosis_confidence != null ? `${Math.round(riskCase.diagnosis_confidence * 100)}%` : '—'}
+            </dd>
+            <dt>Attempts</dt>
+            <dd className="mono-figure">{riskCase.attempts_count}</dd>
+            <dt>Resolved</dt>
             <dd>{riskCase.resolved_at ? format(new Date(riskCase.resolved_at), 'PPpp') : '—'}</dd>
           </dl>
-        </div>
+        </section>
 
-        <div className="card card-body">
-          <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 16, color: 'var(--text-muted)' }}>CUSTOMER</h3>
-          <dl style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '10px 16px', fontSize: 13 }}>
-            <dt style={{ color: 'var(--text-muted)' }}>Name</dt>
-            <dd>{riskCase.customer_name ?? '—'}</dd>
-            <dt style={{ color: 'var(--text-muted)' }}>Email</dt>
-            <dd>{riskCase.customer_email ?? '—'}</dd>
-          </dl>
-        </div>
+        <section className="stock-sheet stock-body section-stack">
+          <div>
+            <h2 className="stock-title" style={{ marginBottom: 'var(--space-md)' }}>Customer & manual skill runner</h2>
+            <dl className="kv-list">
+              <dt>Name</dt>
+              <dd>{riskCase.customer_name ?? '—'}</dd>
+              <dt>Email</dt>
+              <dd>{riskCase.customer_email ?? '—'}</dd>
+              <dt>Phone</dt>
+              <dd className="mono-figure">{riskCase.customer_phone ?? '—'}</dd>
+            </dl>
+          </div>
+
+          {!isTerminal && (
+            <div>
+              <div className="hairline-rule" />
+              <label className="field-label" htmlFor="case-skill-select">
+                Execute a specific skill from the 16-skill catalog
+              </label>
+              <div className="flex-row">
+                <select
+                  id="case-skill-select"
+                  className="select"
+                  style={{ flex: '1 1 220px' }}
+                  value={selectedSkill}
+                  onChange={(e) => setSelectedSkill(e.target.value)}
+                >
+                  {skills.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.channel})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn--card"
+                  disabled={busy !== null}
+                  onClick={handleExecuteSkill}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  <span>{busy === 'skill' ? 'Executing…' : 'Execute'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* Agent actions */}
-      <div className="card mb-6">
-        <div className="card-header" style={{ paddingBottom: 16 }}>
-          <span style={{ fontSize: 14, fontWeight: 600 }}>Agent Actions</span>
-          <span className="td-muted">{actions.length} total</span>
+      {/* Agent Actions */}
+      <section className="stock-sheet">
+        <div className="stock-header">
+          <div>
+            <h2 className="stock-title">Agent actions</h2>
+            <p className="stock-sub">Every proposed skill passes the merchant policy engine before execution</p>
+          </div>
+          <span className="cell-muted">{actions.length} recorded</span>
         </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Tool</th>
-                <th>Reasoning</th>
-                <th>Policy Check</th>
-                <th>Status</th>
-                <th>When</th>
-              </tr>
-            </thead>
-            <tbody>
-              {actions.length === 0 && (
-                <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 32 }}>No actions yet</td></tr>
-              )}
-              {actions.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-indigo-light)' }}>
-                      {a.tool_name.replace(/_/g, ' ')}
-                    </span>
-                  </td>
-                  <td style={{ maxWidth: 300 }}>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                      {a.reasoning_summary ?? '—'}
-                    </div>
-                  </td>
-                  <td>
-                    <StatusBadge status={a.policy_check_result ?? 'pending'} />
-                    {a.policy_check_reason && (
-                      <div className="td-muted" style={{ marginTop: 4, maxWidth: 200 }}>
-                        {a.policy_check_reason.slice(0, 80)}
-                      </div>
-                    )}
-                  </td>
-                  <td><StatusBadge status={a.status} /></td>
-                  <td className="td-muted">
-                    {formatDistanceToNow(new Date(a.created_at), { addSuffix: true })}
-                  </td>
+
+        {actions.length === 0 ? (
+          <div className="state-box">
+            <p>No skills have run on this case yet.</p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Skill</th>
+                  <th>Reasoning & output</th>
+                  <th>Policy check</th>
+                  <th>Status</th>
+                  <th>When</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+              </thead>
+              <tbody>
+                {actions.map((a) => {
+                  const audioPath = typeof a.output_json?.audio_url === 'string'
+                    ? resolveAudioUrl(a.output_json.audio_url)
+                    : null
+                  const shortUrl = typeof a.output_json?.short_url === 'string' ? a.output_json.short_url : null
+                  const upiUri = typeof a.output_json?.upi_uri === 'string' ? a.output_json.upi_uri : null
+                  const waPreview = typeof a.output_json?.message_preview === 'string' ? a.output_json.message_preview : null
 
-      {/* Audit trail */}
-      <div className="card card-body">
-        <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 20 }}>
-          Audit Trail
-          <span className="td-muted" style={{ fontWeight: 400, marginLeft: 8 }}>{audit.length} entries</span>
-        </h3>
+                  return (
+                    <tr key={a.id}>
+                      <td style={{ fontWeight: 500 }}>{a.tool_name.replace(/_/g, ' ')}</td>
+                      <td style={{ maxWidth: 420 }}>
+                        <div>{a.reasoning_summary ?? '—'}</div>
+                        {shortUrl && (
+                          <div className="mono-figure cell-muted" style={{ marginTop: 'var(--space-2xs)' }}>
+                            Link: {shortUrl}
+                          </div>
+                        )}
+                        {upiUri && (
+                          <div className="mono-figure cell-muted" style={{ marginTop: 'var(--space-2xs)', wordBreak: 'break-all' }}>
+                            {upiUri}
+                          </div>
+                        )}
+                        {waPreview && (
+                          <div className="cell-muted" style={{ marginTop: 'var(--space-2xs)' }}>
+                            WhatsApp: {waPreview}
+                          </div>
+                        )}
+                        {audioPath && (
+                          <audio
+                            controls
+                            src={audioPath}
+                            style={{ marginTop: 'var(--space-xs)', height: 32, maxWidth: '100%' }}
+                          />
+                        )}
+                      </td>
+                      <td>
+                        <StatusBadge status={a.policy_check_result ?? 'pending'} />
+                        {a.policy_check_reason && (
+                          <div className="cell-muted" style={{ marginTop: 'var(--space-2xs)' }}>
+                            {a.policy_check_reason}
+                          </div>
+                        )}
+                      </td>
+                      <td><StatusBadge status={a.status} /></td>
+                      <td className="cell-muted">
+                        {formatDistanceToNow(new Date(a.created_at), { addSuffix: true })}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Audit Trail */}
+      <section className="stock-sheet stock-body">
+        <div className="flex-between" style={{ marginBottom: 'var(--space-md)' }}>
+          <h2 className="stock-title">Case audit trail</h2>
+          <span className="cell-muted">{audit.length} entries</span>
+        </div>
         <AuditTimeline entries={audit} />
-      </div>
+      </section>
     </div>
   )
 }

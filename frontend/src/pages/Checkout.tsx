@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../api/client'
+import { useNavigate } from 'react-router-dom'
+import { AlertTriangle, CheckCircle2, CreditCard, Zap } from 'lucide-react'
+import { api, formatINR } from '../api/client'
+import { useMerchant } from '../context/MerchantContext'
 
-// ── Razorpay global type declaration ─────────────────────────────────────────
 declare global {
   interface Window {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -9,15 +11,15 @@ declare global {
   }
 }
 
-const RAZORPAY_KEY_ID = import.meta.env.VITE_RAZORPAY_KEY_ID as string
+const RAZORPAY_KEY_ID = import.meta.env.VITE_RAZORPAY_KEY_ID as string | undefined
+const AMOUNT_PRESETS = [499, 2499, 9999, 24999]
 
 type PaymentState =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'success'; paymentId: string; amount: number }
+  | { kind: 'success'; paymentId: string; amount: number; demoMode?: boolean }
   | { kind: 'error'; message: string }
 
-// ── Load the Razorpay checkout.js script once ─────────────────────────────────
 function useRazorpayScript() {
   const loaded = useRef(false)
   useEffect(() => {
@@ -33,29 +35,21 @@ function useRazorpayScript() {
 
 export default function Checkout() {
   useRazorpayScript()
+  const { merchantId, triggerRefresh } = useMerchant()
+  const navigate = useNavigate()
 
-  // Amount to charge (editable by the user, stored in rupees for display)
-  const [amountRupees, setAmountRupees] = useState(99)
+  const [amountRupees, setAmountRupees] = useState(2499)
+  const [customerName, setCustomerName] = useState('Rohan Deshmukh')
   const [state, setState] = useState<PaymentState>({ kind: 'idle' })
 
   async function handlePay() {
-    if (!RAZORPAY_KEY_ID) {
-      setState({ kind: 'error', message: 'VITE_RAZORPAY_KEY_ID is not set in .env' })
-      return
-    }
-    if (!window.Razorpay) {
-      setState({ kind: 'error', message: 'Razorpay checkout.js has not loaded yet. Please try again.' })
-      return
-    }
-
     const amountPaise = Math.round(amountRupees * 100)
     if (amountPaise < 100) {
-      setState({ kind: 'error', message: 'Minimum amount is ₹1.' })
+      setState({ kind: 'error', message: 'Minimum payment amount is ₹1.' })
       return
     }
 
     setState({ kind: 'loading' })
-
     let order: Awaited<ReturnType<typeof api.payments.createOrder>>
     try {
       order = await api.payments.createOrder(amountPaise)
@@ -64,254 +58,216 @@ export default function Checkout() {
       return
     }
 
-    const options = {
-      key: RAZORPAY_KEY_ID,
-      amount: order.amount,          // paise
-      currency: order.currency,
-      name: 'Revenue Recovery',
-      description: 'Test Payment',
-      order_id: order.order_id,
+    if (order.demo_mode || !RAZORPAY_KEY_ID || !window.Razorpay) {
+      try {
+        const verification = await api.payments.verifyPayment({
+          razorpay_order_id: order.order_id,
+          razorpay_payment_id: `pay_demo_${Math.random().toString(36).slice(2, 10)}`,
+          razorpay_signature: 'demo_sig',
+        })
+        setState({
+          kind: 'success',
+          paymentId: verification.payment_id,
+          amount: amountPaise,
+          demoMode: true,
+        })
+      } catch (err) {
+        setState({ kind: 'error', message: String(err) })
+      }
+      return
+    }
 
+    const themeInk = getComputedStyle(document.documentElement)
+      .getPropertyValue('--color-ink')
+      .trim()
+
+    const rzp = new window.Razorpay({
+      key: RAZORPAY_KEY_ID,
+      amount: order.amount,
+      currency: order.currency,
+      name: 'RevRecover',
+      description: 'Subscription Checkout',
+      order_id: order.order_id,
       handler: async (response: {
         razorpay_payment_id: string
         razorpay_order_id: string
         razorpay_signature: string
       }) => {
         try {
-          const verification = await api.payments.verifyPayment({
-            razorpay_order_id: response.razorpay_order_id,
-            razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature,
-          })
+          const verification = await api.payments.verifyPayment(response)
           if (verification.success) {
             setState({ kind: 'success', paymentId: verification.payment_id, amount: amountPaise })
           } else {
             setState({ kind: 'error', message: 'Signature verification failed.' })
           }
         } catch (err) {
-          setState({ kind: 'error', message: `Verification error: ${String(err)}` })
+          setState({ kind: 'error', message: String(err) })
         }
       },
-
       modal: {
-        // Called when user clicks the X button or closes the modal
-        ondismiss: () => {
-          setState((prev) => (prev.kind === 'loading' ? { kind: 'idle' } : prev))
-        },
+        ondismiss: () => setState((prev) => (prev.kind === 'loading' ? { kind: 'idle' } : prev)),
       },
+      theme: themeInk ? { color: themeInk } : undefined,
+    })
 
-      prefill: {
-        name: '',
-        email: '',
-        contact: '',
-      },
-
-      theme: {
-        color: '#6366f1', // matches --accent-indigo
-      },
-    }
-
-    const rzp = new window.Razorpay(options)
-
-    // Explicit payment failure handler
     rzp.on('payment.failed', (resp: { error: { description: string } }) => {
       setState({ kind: 'error', message: `Payment failed: ${resp.error.description}` })
     })
-
     rzp.open()
   }
 
-  function reset() {
-    setState({ kind: 'idle' })
+  async function handleSimulateDropoffFailure() {
+    if (!merchantId) return
+    setState({ kind: 'loading' })
+    try {
+      const res = await api.cases.simulateFailure({
+        merchant_id: merchantId,
+        customer_name: customerName.trim() || 'Rohan Deshmukh',
+        customer_email: 'rohan.checkout@example.in',
+        customer_phone: '+919765401188',
+        amount_paise: Math.max(100, Math.round(amountRupees * 100)),
+        error_code: 'BAD_REQUEST_ERROR.PAYMENT_INSUFFICIENT_FUNDS',
+        error_reason: 'Checkout card debit declined due to insufficient funds',
+        source_type: 'payment_failure',
+        auto_run_agent: true,
+      })
+      triggerRefresh()
+      navigate(`/cases/${res.case.id}`)
+    } catch (err) {
+      setState({ kind: 'error', message: String(err) })
+    }
   }
 
   return (
-    <div className="page">
+    <div className="page section-stack">
       <div className="page-header">
-        <h1 className="page-title">Razorpay Checkout</h1>
-        <p className="page-subtitle">Standard Web Checkout integration — test mode</p>
+        <div>
+          <h1 className="page-title">Razorpay checkout lab</h1>
+          <p className="page-subtitle">
+            Test a verified payment or simulate a live payment failure to watch the AI recovery agent react
+          </p>
+        </div>
       </div>
 
-      <div style={{ maxWidth: 520 }}>
-        <div className="card">
-          <div className="card-body">
+      <div className="grid-2" style={{ alignItems: 'start' }}>
+        <section className="stock-sheet">
+          <div className="stock-header">
+            <div>
+              <h2 className="stock-title">Payment simulation sheet</h2>
+              <p className="stock-sub">Standard Razorpay order flow with instant Demo Mode fallback</p>
+            </div>
+            <span className="badge badge-monitoring">Test mode</span>
+          </div>
 
-            {/* ── Amount input ── */}
-            <div style={{ marginBottom: 24 }}>
-              <label
-                htmlFor="checkout-amount"
-                style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}
-              >
-                Amount (₹)
-              </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: 'var(--text-secondary)', fontSize: 20, paddingTop: 1 }}>₹</span>
+          <div className="stock-body section-stack">
+            <div>
+              <span className="field-label">Quick rupee presets</span>
+              <div className="groove" role="group" aria-label="Amount presets">
+                {AMOUNT_PRESETS.map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    className={`groove-btn${amountRupees === amt ? ' is-active' : ''}`}
+                    onClick={() => setAmountRupees(amt)}
+                  >
+                    {formatINR(amt * 100)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div>
+                <label className="field-label" htmlFor="checkout-customer">Customer name</label>
+                <input
+                  id="checkout-customer"
+                  className="input"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="checkout-amount">Amount (INR)</label>
                 <input
                   id="checkout-amount"
                   type="number"
                   min={1}
-                  step={1}
+                  className="input mono-figure"
                   value={amountRupees}
                   onChange={(e) => setAmountRupees(Number(e.target.value))}
-                  className="input"
-                  style={{ fontSize: 20, fontWeight: 700, letterSpacing: '0.02em' }}
                   disabled={state.kind === 'loading'}
                 />
               </div>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-                = {amountRupees * 100} paise &nbsp;·&nbsp; minimum ₹1
-              </p>
             </div>
 
-            <div className="separator" />
-
-            {/* ── Pay button ── */}
             {(state.kind === 'idle' || state.kind === 'loading') && (
-              <button
-                id="rzp-pay-btn"
-                className="btn btn-primary"
-                style={{ width: '100%', justifyContent: 'center', padding: '12px 0', fontSize: 15 }}
-                onClick={handlePay}
-                disabled={state.kind === 'loading'}
-              >
-                {state.kind === 'loading' ? (
-                  <>
-                    <div className="spinner" style={{ width: 16, height: 16 }} />
-                    Creating order…
-                  </>
-                ) : (
-                  <>
-                    <span>⚡</span> Pay ₹{amountRupees} with Razorpay
-                  </>
-                )}
-              </button>
-            )}
-
-            {/* ── Success state ── */}
-            {state.kind === 'success' && (
-              <div
-                style={{
-                  background: 'rgba(16,185,129,0.08)',
-                  border: '1px solid rgba(16,185,129,0.3)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '20px 24px',
-                  marginBottom: 16,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-                  <span style={{ fontSize: 24 }}>✅</span>
-                  <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--accent-emerald)' }}>
-                    Payment Verified!
-                  </span>
-                </div>
-                <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Amount:</span>{' '}
-                  <strong>₹{state.amount / 100}</strong>
-                </p>
-                <p style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                  Payment ID: {state.paymentId}
-                </p>
+              <div className="flex-row">
                 <button
-                  className="btn btn-ghost"
-                  style={{ marginTop: 16, fontSize: 12 }}
-                  onClick={reset}
+                  type="button"
+                  className="btn btn--ink"
+                  style={{ flex: 1 }}
+                  disabled={state.kind === 'loading'}
+                  aria-busy={state.kind === 'loading'}
+                  onClick={handlePay}
                 >
-                  Make another payment
+                  <CreditCard size={15} aria-hidden="true" />
+                  <span>{state.kind === 'loading' ? 'Processing…' : `Pay ${formatINR(amountRupees * 100)}`}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--card"
+                  style={{ flex: 1 }}
+                  disabled={state.kind === 'loading' || !merchantId}
+                  onClick={handleSimulateDropoffFailure}
+                >
+                  <Zap size={15} aria-hidden="true" />
+                  <span>Trigger AI failure</span>
                 </button>
               </div>
             )}
 
-            {/* ── Error state ── */}
-            {state.kind === 'error' && (
-              <div
-                style={{
-                  background: 'rgba(244,63,94,0.08)',
-                  border: '1px solid rgba(244,63,94,0.3)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '16px 20px',
-                  marginBottom: 16,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                  <span style={{ fontSize: 18, flexShrink: 0 }}>⚠️</span>
-                  <p style={{ fontSize: 13, color: 'var(--accent-rose)', lineHeight: 1.5 }}>
-                    {state.message}
-                  </p>
+            {state.kind === 'success' && (
+              <div className="notice-bar notice-bar--ok" role="status">
+                <div>
+                  <div className="flex-row" style={{ fontWeight: 600 }}>
+                    <CheckCircle2 size={16} aria-hidden="true" />
+                    <span>Payment verified ({formatINR(state.amount)})</span>
+                  </div>
+                  <div className="mono-figure cell-muted" style={{ marginTop: 'var(--space-2xs)' }}>
+                    Payment ID: {state.paymentId}
+                  </div>
                 </div>
-                <button
-                  className="btn btn-ghost"
-                  style={{ marginTop: 12, fontSize: 12 }}
-                  onClick={reset}
-                >
+                <button type="button" className="btn btn--card btn--sm" onClick={() => setState({ kind: 'idle' })}>
+                  Reset
+                </button>
+              </div>
+            )}
+
+            {state.kind === 'error' && (
+              <div className="notice-bar notice-bar--alert" role="alert">
+                <div className="flex-row">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>{state.message}</span>
+                </div>
+                <button type="button" className="btn btn--quiet btn--sm" onClick={() => setState({ kind: 'idle' })}>
                   Try again
                 </button>
               </div>
             )}
-
           </div>
+        </section>
 
-          {/* ── Test-mode footer ── */}
-          <div
-            style={{
-              padding: '12px 24px',
-              borderTop: '1px solid var(--border)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.08em',
-                background: 'rgba(245,158,11,0.12)',
-                color: 'var(--accent-amber)',
-                border: '1px solid rgba(245,158,11,0.3)',
-                borderRadius: 4,
-                padding: '2px 6px',
-              }}
-            >
-              TEST MODE
-            </span>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Use card <strong style={{ color: 'var(--text-secondary)' }}>4111 1111 1111 1111</strong>, any future expiry, any CVV.
-            </span>
-          </div>
-        </div>
-
-        {/* ── Flow info card ── */}
-        <div className="card" style={{ marginTop: 16 }}>
-          <div className="card-body" style={{ padding: '16px 24px' }}>
-            <p style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>
-              Integration Flow
-            </p>
-            {[
-              ['POST /payments/create-order', 'Backend creates a Razorpay order via API'],
-              ['Razorpay Modal', 'Frontend opens secure hosted checkout with order_id'],
-              ['POST /payments/verify-payment', 'Backend verifies HMAC-SHA256 signature'],
-            ].map(([step, desc], i) => (
-              <div key={i} style={{ display: 'flex', gap: 12, marginBottom: 10 }}>
-                <span
-                  style={{
-                    width: 20, height: 20, borderRadius: '50%',
-                    background: 'rgba(99,102,241,0.15)',
-                    color: 'var(--accent-indigo-light)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 11, fontWeight: 700, flexShrink: 0,
-                  }}
-                >
-                  {i + 1}
-                </span>
-                <div>
-                  <code style={{ fontSize: 11, color: 'var(--accent-indigo-light)' }}>{step}</code>
-                  <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{desc}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <section className="stock-sheet stock-body section-stack">
+          <h2 className="stock-title">How the checkout recovery loop works</h2>
+          <dl className="kv-list">
+            <dt>Step 1</dt>
+            <dd>POST /payments/create-order creates a Razorpay order (or Demo Mode order when keys are unset).</dd>
+            <dt>Step 2</dt>
+            <dd>Clicking Pay completes hosted checkout and runs HMAC-SHA256 verification.</dd>
+            <dt>Step 3</dt>
+            <dd>Clicking Fail &amp; trigger AI recovery injects a payment.failed event, diagnoses it, selects from 16 skills, checks merchant policies, and routes you to the live case.</dd>
+          </dl>
+        </section>
       </div>
     </div>
   )

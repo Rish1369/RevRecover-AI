@@ -3,8 +3,12 @@ fastapi==0.111.0
 uvicorn[standard]==0.29.0
 
 # Database
-sqlalchemy[asyncio]==2.0.30
+sqlalchemy[asyncio]>=2.0.30,<2.1
 asyncpg==0.29.0
+aiosqlite>=0.20.0
+
+# Free neural voice agent (Microsoft Edge TTS)
+edge-tts>=6.1.12
 
 alembic==1.13.1
 

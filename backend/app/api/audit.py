@@ -6,9 +6,9 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, text
+from sqlalchemy import select, desc
 
-from app.core.db import get_db
+from app.core.db import get_db, set_rls_context
 from app.models.audit_log import AuditLog
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -34,9 +34,7 @@ async def list_audit_log(
     offset: int = Query(default=0),
     session: AsyncSession = Depends(get_db),
 ):
-    await session.execute(
-        text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'")
-    )
+    await set_rls_context(session, merchant_id)
     result = await session.execute(
         select(AuditLog)
         .where(AuditLog.merchant_id == merchant_id)
@@ -54,8 +52,6 @@ async def verify_audit_chain(
 ):
     """Verify the integrity of the audit log hash chain."""
     from app.services.audit import verify_chain
-    await session.execute(
-        text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'")
-    )
+    await set_rls_context(session, merchant_id)
     ok, message = await verify_chain(session, merchant_id)
     return {"chain_valid": ok, "message": message}

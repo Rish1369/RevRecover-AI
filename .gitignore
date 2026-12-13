@@ -75,3 +75,9 @@ coverage.xml
 # Logs
 logs/
 *.log
+
+# Local prototype database, voice audio cache, and Hallmark cache
+*.db
+*.sqlite*
+backend/audio_cache/
+.hallmark/

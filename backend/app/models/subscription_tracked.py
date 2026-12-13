@@ -2,9 +2,8 @@ import uuid
 from typing import TYPE_CHECKING
 from datetime import datetime, timezone
 
-from sqlalchemy import String, DateTime, ForeignKey
+from sqlalchemy import String, DateTime, ForeignKey, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.dialects.postgresql import UUID
 
 from app.core.db import Base
 
@@ -18,16 +17,16 @@ class SubscriptionTracked(Base):
     __tablename__ = "subscriptions_tracked"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     merchant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
+        Uuid(as_uuid=True), ForeignKey("merchants.id"), nullable=False, index=True
     )
     razorpay_subscription_id: Mapped[str] = mapped_column(
         String(64), unique=True, index=True
     )
     customer_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("customers.id"), nullable=True
+        Uuid(as_uuid=True), ForeignKey("customers.id"), nullable=True
     )
     # active|pending|halted|cancelled|completed|expired
     status: Mapped[str] = mapped_column(String(32))

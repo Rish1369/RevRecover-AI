@@ -21,6 +21,12 @@ from app.models.audit_log import AuditLog
 logger = logging.getLogger(__name__)
 
 
+def _normalize_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _compute_hash(
     actor: str,
     action: str,
@@ -32,7 +38,7 @@ def _compute_hash(
         actor,
         action,
         target_id or "",
-        created_at.isoformat(),
+        _normalize_utc(created_at).isoformat(),
         prev_hash or "",
     ])
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -55,15 +61,20 @@ async def append_audit(
     # Fetch the latest hash for this merchant (no RLS needed here since we're
     # called from within a merchant-scoped session already)
     result = await session.execute(
-        select(AuditLog.hash)
+        select(AuditLog.hash, AuditLog.created_at)
         .where(AuditLog.merchant_id == merchant_id)
         .order_by(desc(AuditLog.created_at))
         .limit(1)
     )
-    row = result.scalar_one_or_none()
-    prev_hash = row if row else None
+    row = result.one_or_none()
+    prev_hash = row[0] if row else None
+    prev_ts = _normalize_utc(row[1]) if row else None
 
     now = datetime.now(timezone.utc)
+    if prev_ts and now <= prev_ts:
+        from datetime import timedelta
+        now = prev_ts + timedelta(microseconds=1)
+
     h = _compute_hash(actor, action, target_id, now, prev_hash)
 
     entry = AuditLog(
@@ -77,6 +88,7 @@ async def append_audit(
         created_at=now,
     )
     session.add(entry)
+    await session.flush()
     logger.info("audit | merchant=%s actor=%s action=%s target=%s", merchant_id, actor, action, target_id)
     return entry
 

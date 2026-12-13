@@ -6,9 +6,9 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, text
+from sqlalchemy import select, func, Integer
 
-from app.core.db import get_db
+from app.core.db import get_db, set_rls_context
 from app.models.risk_case import RiskCase
 from app.models.recovery_ledger import RecoveryLedger
 from app.models.agent_action import AgentAction
@@ -26,10 +26,16 @@ class RecoveryMetrics(BaseModel):
     total_at_risk_paise: int
     total_recovered_paise: int
     avg_recovery_days: float | None
-    # Breakdown by diagnosis code
     by_diagnosis: list[dict]
-    # Breakdown by intervention type
     by_tool: list[dict]
+
+
+def _ensure_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 @router.get("/recovery", response_model=RecoveryMetrics)
@@ -38,9 +44,7 @@ async def get_recovery_metrics(
     days: int = Query(default=30, description="Lookback window in days"),
     session: AsyncSession = Depends(get_db),
 ):
-    await session.execute(
-        text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'")
-    )
+    await set_rls_context(session, merchant_id)
     since = datetime.now(timezone.utc) - timedelta(days=days)
 
     # Case counts by status
@@ -63,26 +67,36 @@ async def get_recovery_metrics(
             RecoveryLedger.attributed_at >= since,
         )
     )
-    total_recovered = ledger_result.scalar_one() or 0
+    total_recovered = int(ledger_result.scalar_one() or 0)
 
-    # Average time-to-recovery (days)
-    avg_days_result = await session.execute(
-        select(
-            func.avg(
-                func.extract(
-                    "epoch",
-                    RiskCase.resolved_at - RiskCase.created_at,
-                )
-            )
+    # Total currently at risk (open / non-recovered cases in window)
+    at_risk_result = await session.execute(
+        select(func.sum(RiskCase.amount_paise))
+        .where(
+            RiskCase.merchant_id == merchant_id,
+            RiskCase.created_at >= since,
+            RiskCase.status.in_(["detected", "diagnosed", "action_taken", "monitoring", "escalated"]),
         )
+    )
+    total_at_risk = int(at_risk_result.scalar_one() or 0)
+
+    # Average time-to-recovery (days) computed portably in Python
+    recovered_rows = await session.execute(
+        select(RiskCase.created_at, RiskCase.resolved_at)
         .where(
             RiskCase.merchant_id == merchant_id,
             RiskCase.status == "recovered",
             RiskCase.created_at >= since,
+            RiskCase.resolved_at.is_not(None),
         )
     )
-    avg_seconds = avg_days_result.scalar_one()
-    avg_days = round(avg_seconds / 86400, 1) if avg_seconds else None
+    durations = []
+    for created_at, resolved_at in recovered_rows.all():
+        c = _ensure_utc(created_at)
+        r = _ensure_utc(resolved_at)
+        if c and r and r >= c:
+            durations.append((r - c).total_seconds() / 86400.0)
+    avg_days = round(sum(durations) / len(durations), 1) if durations else None
 
     # Breakdown by diagnosis code
     diag_result = await session.execute(
@@ -90,9 +104,7 @@ async def get_recovery_metrics(
             RiskCase.diagnosis_code,
             func.count(RiskCase.id).label("total"),
             func.sum(
-                (RiskCase.status == "recovered").cast(
-                    __import__("sqlalchemy").Integer
-                )
+                (RiskCase.status == "recovered").cast(Integer)
             ).label("recovered"),
         )
         .where(RiskCase.merchant_id == merchant_id, RiskCase.created_at >= since)
@@ -131,7 +143,7 @@ async def get_recovery_metrics(
         closed_unrecovered_cases=status_counts.get("closed_unrecovered", 0),
         monitoring_cases=status_counts.get("monitoring", 0),
         recovery_rate_pct=recovery_rate,
-        total_at_risk_paise=0,  # would require summing payment amounts across linked events
+        total_at_risk_paise=total_at_risk,
         total_recovered_paise=total_recovered,
         avg_recovery_days=avg_days,
         by_diagnosis=by_diagnosis,

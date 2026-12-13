@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.core.db import get_db
+from app.core.db import get_db, set_rls_context
 from app.core.security import decrypt_secret, verify_razorpay_signature
 from app.models.merchant import Merchant
 from app.services import webhook as wh
@@ -78,9 +78,7 @@ async def receive_razorpay_webhook(
     logger.info("Webhook received | merchant=%s | event=%s", merchant_id, event_type)
 
     # 5. Set RLS context and route
-    await session.execute(
-        __import__("sqlalchemy").text(f"SET LOCAL app.current_merchant_id = '{merchant_id}'"),
-    )
+    await set_rls_context(session, merchant_id)
 
     risk_case = None
 
