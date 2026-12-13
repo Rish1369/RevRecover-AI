@@ -874,6 +874,36 @@ tbody td {
   overflow-y: auto;
 }
 
+.modal-sheet--wide {
+  max-width: 660px;
+}
+
+.raw-json-details {
+  border-top: 1px solid var(--color-rule);
+  padding-top: var(--space-sm);
+}
+
+.raw-json-summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-ink-2);
+}
+
+.json-pre {
+  margin: var(--space-xs) 0 0;
+  padding: var(--space-sm);
+  border-radius: var(--radius-input);
+  background-color: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* ── Skeleton, Empty & Error States ──────────────────────────────────────── */
 .skeleton {
   height: 18px;

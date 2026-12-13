@@ -289,6 +289,7 @@ async def _execute_tool(
     risk_case: RiskCase,
     tool_name: str,
     tool_input: dict,
+    actor: str = "agent",
 ) -> dict:
     """Execute the approved skill against Razorpay or the local Demo simulator."""
     c_name = customer.name if customer else "Customer"
@@ -497,7 +498,40 @@ async def _execute_tool(
         }
 
     if tool_name == "offer_payment_plan":
-        return {"status": "queued_for_approval", **tool_input}
+        try:
+            raw_count = int(tool_input.get("installments") or 2)
+        except (TypeError, ValueError):
+            raw_count = 2
+        installments = max(2, min(12, raw_count))
+        base_paise = amount_paise // installments
+        remainder = amount_paise - base_paise * installments
+        now_utc = datetime.now(timezone.utc)
+        schedule = [
+            {
+                "installment_no": idx + 1,
+                "due_date": (now_utc + timedelta(days=3 + idx * 30)).date().isoformat(),
+                "amount_paise": base_paise + (remainder if idx == 0 else 0),
+                "status": "scheduled",
+            }
+            for idx in range(installments)
+        ]
+        summary = str(
+            tool_input.get("plan_summary")
+            or f"Split {format_rupees(amount_paise)} across {installments} monthly UPI installments with 0% interest."
+        )
+        return {
+            "plan_id": f"plan_{uuid.uuid4().hex[:10]}",
+            "status": "approved_and_sent" if actor == "human" else "queued_for_approval",
+            "approval_mode": "human_operator" if actor == "human" else "requires_human_approval",
+            "total_amount_paise": amount_paise,
+            "installments": installments,
+            "per_installment_paise": base_paise,
+            "interest_rate_pct": 0,
+            "plan_summary": summary,
+            "payment_link": f"https://rzp.io/i/plan-{short_ref}",
+            "sent_to": [c_email, c_phone],
+            "schedule": schedule,
+        }
 
     if tool_name == "escalate_to_human":
         return {"status": "escalated", "reason": tool_input.get("reason", "")}
@@ -641,7 +675,9 @@ async def _apply_policy_and_execute(
         return action
 
     try:
-        output = await _execute_tool(session, merchant, customer, risk_case, tool_name, tool_input)
+        output = await _execute_tool(
+            session, merchant, customer, risk_case, tool_name, tool_input, actor=actor
+        )
         action.output_json = output
         action.status = "executed"
         risk_case.attempts_count += 1

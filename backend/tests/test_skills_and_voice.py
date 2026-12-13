@@ -101,6 +101,22 @@ async def test_demo_seed_agent_and_audit_chain():
         assert upi_action.status == "executed"
         assert "upi://pay" in upi_action.output_json["upi_uri"]
 
+        # Execute installment plan manually (operator-approved structured schedule)
+        plan_action = await execute_specific_skill(
+            session,
+            merchant,
+            case,
+            customer,
+            "offer_payment_plan",
+            tool_input={"installments": 3},
+            actor="human",
+        )
+        assert plan_action.status == "executed"
+        assert plan_action.output_json["installments"] == 3
+        schedule = plan_action.output_json["schedule"]
+        assert len(schedule) == 3
+        assert sum(item["amount_paise"] for item in schedule) == case.amount_paise
+
         await session.commit()
         ok2, msg2 = await verify_chain(session, merchant_id)
         assert ok2, msg2

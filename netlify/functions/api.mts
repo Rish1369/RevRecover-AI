@@ -756,6 +756,33 @@ function checkPolicyAndExecute(
     const pAmt = Number(inputJson.promised_amount_paise ?? amountPaise);
     state.promises.push({ id: crypto.randomUUID(), risk_case_id: riskCase.id, promised_date: pDate, promised_amount: pAmt, status: "pending" });
     output = { status: "logged", promised_date: pDate, promised_amount_paise: pAmt };
+  } else if (skillId === "offer_payment_plan") {
+    const rawCount = Number(inputJson.installments ?? 2);
+    const installments = Math.max(2, Math.min(12, Number.isFinite(rawCount) ? Math.trunc(rawCount) : 2));
+    const basePaise = Math.floor(amountPaise / installments);
+    const remainder = amountPaise - basePaise * installments;
+    const schedule = Array.from({ length: installments }, (_, idx) => ({
+      installment_no: idx + 1,
+      due_date: new Date(Date.now() + (3 + idx * 30) * 86400_000).toISOString().slice(0, 10),
+      amount_paise: basePaise + (idx === 0 ? remainder : 0),
+      status: "scheduled",
+    }));
+    const summary = String(
+      inputJson.plan_summary ?? `Split ${formatINR(amountPaise)} across ${installments} monthly UPI installments with 0% interest.`,
+    );
+    output = {
+      plan_id: `plan_${crypto.randomUUID().slice(0, 10)}`,
+      status: actor === "human" ? "approved_and_sent" : "queued_for_approval",
+      approval_mode: actor === "human" ? "human_operator" : "requires_human_approval",
+      total_amount_paise: amountPaise,
+      installments,
+      per_installment_paise: basePaise,
+      interest_rate_pct: 0,
+      plan_summary: summary,
+      payment_link: `https://rzp.io/i/plan-${shortRef}`,
+      sent_to: [riskCase.customer_email ?? "customer@example.in", riskCase.customer_phone ?? "+919820000000"],
+      schedule,
+    };
   } else if (skillId === "escalate_to_human") {
     output = { status: "escalated", reason: inputJson.reason ?? "Escalated" };
   }
