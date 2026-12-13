@@ -1,6 +1,19 @@
 # RevRecover AI — Revenue Recovery & Neural Voice Console
 
-**RevRecover AI** is an automated payment recovery operations platform built for Indian subscription & SaaS merchants using Razorpay. It detects failed payments, diagnoses root causes, runs policy-governed interventions across **16 recovery skills**, places **free neural voice recovery calls** (`edge-tts` + Web Speech fallback), and maintains a **tamper-evident SHA-256 audit chain**.
+**Live Hosted Demo:** [https://revrecover-ai-demo.netlify.app](https://revrecover-ai-demo.netlify.app)
+
+**RevRecover AI** is an automated payment recovery operations platform built for Indian subscription & SaaS merchants using Razorpay. It detects failed payments, diagnoses root causes, runs policy-governed interventions across **16 recovery skills**, places **free neural voice recovery calls**, and maintains a **tamper-evident SHA-256 audit chain**.
+
+## Hosting Architecture
+
+- **Hosted Production Demo (Netlify):**
+  - **Frontend:** Built Vite/React SPA served from Netlify CDN (`frontend/dist`).
+  - **Hosted Backend:** TypeScript serverless API at [netlify/functions/api.mts](netlify/functions/api.mts) routed at `/api/*` (implements all 16 skills, 9-rule Policy Engine, Diagnosis classifier, SHA-256 Audit Chain verification, Voice Agent turn routing, and Checkout simulation).
+  - **Persistence:** `@netlify/blobs` (`revrecover-state`) stores cases, actions, policies, promises, recovery ledger, and audit logs across sessions.
+  - **Voice Audio (Hosted):** Uses the browser's built-in Indian-English / Hindi Web Speech synthesis & recognition APIs with zero external cost.
+- **Local Full-Stack Mode (FastAPI + SQLite + `edge-tts`):**
+  - **Backend:** Python FastAPI (`backend/app/main.py`) with zero-config SQLite (`sqlite+aiosqlite`) or PostgreSQL + RLS.
+  - **Voice Audio (Local):** Synthesizes downloadable Indian neural MP3 clips via free `edge-tts` (`en-IN-NeerjaNeural`, `en-IN-PrabhatNeural`, `hi-IN-SwaraNeural`, `hi-IN-MadhurNeural`).
 
 ## What's Included
 

@@ -76,8 +76,9 @@ coverage.xml
 logs/
 *.log
 
-# Local prototype database, voice audio cache, and Hallmark cache
+# Local prototype database, voice audio cache, Netlify state, and Hallmark cache
 *.db
 *.sqlite*
 backend/audio_cache/
 .hallmark/
+.netlify/
