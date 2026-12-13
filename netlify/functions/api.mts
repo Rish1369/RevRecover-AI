@@ -511,8 +511,8 @@ const BLOB_KEY = "demo-state-v2";
 
 async function loadState(): Promise<DemoState> {
   try {
-    const store = getStore("revrecover-state");
-    const existing = (await store.get(BLOB_KEY, { type: "json" })) as DemoState | null;
+    const store = getStore({ name: "revrecover-state", consistency: "strong" });
+    const existing = (await store.get(BLOB_KEY, { type: "json", consistency: "strong" })) as DemoState | null;
     if (existing && existing.merchant) {
       return existing;
     }
@@ -528,7 +528,7 @@ async function loadState(): Promise<DemoState> {
 async function saveState(state: DemoState): Promise<void> {
   memoryFallbackState = state;
   try {
-    const store = getStore("revrecover-state");
+    const store = getStore({ name: "revrecover-state", consistency: "strong" });
     await store.setJSON(BLOB_KEY, state);
   } catch {
     // Running locally without blobs context falls back cleanly to memory
@@ -879,7 +879,10 @@ function analyzeUtterance(utterance: string, customerName: string | null, amount
 // ── HTTP Router ──────────────────────────────────────────────────────────────
 
 function jsonResponse(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
 }
 
 export default async (req: Request, _context: Context): Promise<Response> => {
