@@ -396,14 +396,18 @@ async def _execute_tool(
     if tool_name == "place_voice_recovery_call":
         persona = tool_input.get("persona", settings.VOICE_DEFAULT_PERSONA)
         tone = tool_input.get("tone", "empathetic")
-        script, _ = build_opening_script(
-            merchant_name=merchant.name,
-            customer_name=c_name,
-            amount_paise=risk_case.amount_paise,
-            diagnosis_code=risk_case.diagnosis_code,
-            persona=persona,
-            tone=tone,
-        )
+        custom_script = str(tool_input.get("script") or "").strip()
+        if custom_script:
+            script = custom_script
+        else:
+            script, _ = build_opening_script(
+                merchant_name=merchant.name,
+                customer_name=c_name,
+                amount_paise=risk_case.amount_paise,
+                diagnosis_code=risk_case.diagnosis_code,
+                persona=persona,
+                tone=tone,
+            )
         audio_url, fallback_tts = await synthesize_speech(script, persona=persona, tone=tone)
         return {
             "call_id": f"call_{uuid.uuid4().hex[:10]}",
@@ -449,12 +453,14 @@ async def _execute_tool(
         }
 
     if tool_name == "run_churn_risk_scoring":
-        score = risk_case.risk_score if risk_case.risk_score is not None else 0.64
-        band = "high" if score >= 0.7 else ("medium" if score >= 0.4 else "low")
+        raw_prob = tool_input.get("churn_probability")
+        score = float(raw_prob) if isinstance(raw_prob, (int, float)) else (risk_case.risk_score if risk_case.risk_score is not None else 0.64)
+        band = str(tool_input.get("risk_band") or ("high" if score >= 0.7 else ("medium" if score >= 0.4 else "low")))
+        next_move = str(tool_input.get("recommended_next_move") or ("offer_discount_link" if band == "high" else "generate_upi_qr_intent"))
         return {
             "churn_probability": round(score, 2),
             "risk_band": band,
-            "recommended_next_move": "offer_discount_link" if band == "high" else "generate_upi_qr_intent",
+            "recommended_next_move": next_move,
             "signals_evaluated": tool_input.get("signals", risk_case.diagnosis_code or "payment_history"),
             "status": "scored",
         }
@@ -732,6 +738,54 @@ async def run_agent(
     )
 
 
+async def _generate_skill_payload_with_gemini(
+    merchant: Merchant,
+    risk_case: RiskCase,
+    customer: Customer | None,
+    tool_name: str,
+    policies: dict,
+) -> tuple[dict[str, Any], str, int, int] | None:
+    """Ask Gemini to author realistic, personalized JSON args and reasoning for a specific skill."""
+    if not settings.GEMINI_API_KEY:
+        return None
+    skill_meta = SKILL_MAP[tool_name]
+    schema = TOOL_SCHEMAS.get(tool_name, {})
+    extra_hint = (
+        " Include a natural 2-sentence 'script' addressed to the customer by first name."
+        if tool_name == "place_voice_recovery_call"
+        else ""
+    )
+    sys_prompt = (
+        f"You are the revenue recovery orchestrator for {merchant.name}.\n"
+        f"Generate realistic, human-sounding JSON arguments and a 1-sentence reasoning for skill '{tool_name}'.\n"
+        f"Skill description: {skill_meta['description']}\n"
+        f"Required args: {schema.get('required', [])}\n"
+        f"Properties: {schema.get('properties', {})}\n"
+        f"Max discount allowed: {policies.get('max_discount_pct', 15)}%.{extra_hint}\n"
+        "Respond ONLY with valid JSON: {\"args\": {...}, \"reasoning\": \"...\"}"
+    )
+    user_msg = (
+        f"CASE:\n"
+        f"  ID: {risk_case.id} | Source: {risk_case.source_type} ({risk_case.source_id})\n"
+        f"  Amount: {format_rupees(risk_case.amount_paise)} ({risk_case.amount_paise or 249900} paise)\n"
+        f"  Diagnosis: {risk_case.diagnosis_code} | Attempts: {risk_case.attempts_count}\n"
+        f"CUSTOMER:\n"
+        f"  Name: {customer.name if customer else 'Customer'}\n"
+        f"  Email: {customer.email if customer else 'customer@example.in'}\n"
+        f"  Phone: {customer.phone if customer else '+919820000000'}"
+    )
+    try:
+        raw, in_tok, out_tok = await _call_gemini(sys_prompt, user_msg)
+        data = json.loads(raw)
+        args = data.get("args")
+        reasoning = str(data.get("reasoning") or "").strip()
+        if isinstance(args, dict):
+            return args, reasoning, in_tok, out_tok
+    except Exception as exc:
+        logger.warning("Gemini skill payload fallback for %s: %s", tool_name, exc)
+    return None
+
+
 async def execute_specific_skill(
     session: AsyncSession,
     merchant: Merchant,
@@ -748,14 +802,31 @@ async def execute_specific_skill(
 
     policies = await _load_policies(session, merchant.id)
     merged_input = _default_args_for_skill(tool_name, risk_case, customer, policies)
+
+    gemini_reasoning = ""
+    if not tool_input and settings.GEMINI_API_KEY:
+        generated = await _generate_skill_payload_with_gemini(
+            merchant, risk_case, customer, tool_name, policies
+        )
+        if generated:
+            gen_args, gen_reason, in_tok, out_tok = generated
+            merged_input.update(gen_args)
+            gemini_reasoning = gen_reason
+            await _update_usage(session, merchant.id, in_tok, out_tok)
+        else:
+            await _update_usage(session, merchant.id, 220, 70)
+    else:
+        await _update_usage(session, merchant.id, 220, 70)
+
     if tool_input:
         merged_input.update(tool_input)
 
     skill_meta = SKILL_MAP[tool_name]
-    final_reasoning = reasoning or (
-        f"Executed '{skill_meta['name']}' via {skill_meta['channel']} for {risk_case.diagnosis_code or 'case'}."
+    final_reasoning = (
+        reasoning
+        or gemini_reasoning
+        or f"Executed '{skill_meta['name']}' via {skill_meta['channel']} for {risk_case.diagnosis_code or 'case'}."
     )
-    await _update_usage(session, merchant.id, 220, 70)
 
     return await _apply_policy_and_execute(
         session=session,

@@ -159,6 +159,78 @@ def build_opening_script(
     return script, suggested_replies
 
 
+async def generate_opening_script_with_gemini(
+    merchant_name: str,
+    customer_name: str | None,
+    amount_paise: int | None,
+    diagnosis_code: str | None,
+    persona: str,
+    tone: str,
+) -> tuple[str, list[str]]:
+    """Use Gemini to author a personalized opening voice script, falling back cleanly."""
+    fallback_script, fallback_replies = build_opening_script(
+        merchant_name=merchant_name,
+        customer_name=customer_name,
+        amount_paise=amount_paise,
+        diagnosis_code=diagnosis_code,
+        persona=persona,
+        tone=tone,
+    )
+    if not settings.GEMINI_API_KEY:
+        return fallback_script, fallback_replies
+
+    agent_name = PERSONA_MAP.get(persona, VOICE_PERSONAS[0])["name"]
+    lang_hint = "natural conversational Hinglish (Roman script)" if persona.startswith("hi-IN") else "warm Indian English"
+    prompt = (
+        f"You are {agent_name}, a voice recovery specialist at {merchant_name}. Tone: {tone}. Language: {lang_hint}.\n"
+        f"Customer: {customer_name or 'Customer'}, Pending amount: {format_rupees(amount_paise)}, Diagnosis: {diagnosis_code or 'payment_failure'}.\n"
+        "Write a concise 2-sentence spoken greeting mentioning their first name, exact rupee amount, why it failed, and offering a 1-tap UPI link or payday schedule.\n"
+        "Also suggest 5 short realistic customer reply options.\n"
+        "Respond ONLY with JSON: {\"script\": \"...\", \"suggested_replies\": [\"...\", ...]}"
+    )
+    try:
+        import httpx
+
+        model = settings.GEMINI_MODEL or "gemini-3-flash-preview"
+        url = (
+            f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:generateContent"
+            if settings.GEMINI_API_KEY.startswith("AQ.")
+            else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        )
+        gen_cfg: dict[str, Any] = {
+            "temperature": 0.3,
+            "maxOutputTokens": 768,
+            "responseMimeType": "application/json",
+        }
+        if "gemini-3" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                url,
+                params={"key": settings.GEMINI_API_KEY},
+                json={"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen_cfg},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+        raw = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        parsed = json.loads(raw or "{}")
+        script = str(parsed.get("script") or "").strip()
+        replies = parsed.get("suggested_replies")
+        if script:
+            clean_replies = (
+                [str(r) for r in replies[:5]]
+                if isinstance(replies, list) and len(replies) >= 3
+                else fallback_replies
+            )
+            return script, clean_replies
+    except Exception as exc:
+        logger.warning("Gemini opening script fallback triggered: %s", exc)
+
+    return fallback_script, fallback_replies
+
+
 def analyze_customer_utterance_deterministic(
     utterance: str,
     customer_name: str | None,

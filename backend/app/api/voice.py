@@ -25,7 +25,7 @@ from app.services.voice_agent import (
     TONE_PROFILES,
     VOICE_PERSONAS,
     analyze_customer_utterance,
-    build_opening_script,
+    generate_opening_script_with_gemini,
     synthesize_speech,
 )
 
@@ -117,7 +117,7 @@ async def start_voice_call(
         )
 
     call_id = f"call_{uuid.uuid4().hex[:10]}"
-    script, suggested_replies = build_opening_script(
+    script, suggested_replies = await generate_opening_script_with_gemini(
         merchant_name=merchant.name,
         customer_name=customer.name if customer else None,
         amount_paise=risk_case.amount_paise,

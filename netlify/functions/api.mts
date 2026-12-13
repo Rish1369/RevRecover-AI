@@ -716,7 +716,7 @@ function checkPolicyAndExecute(
     const subId = String(inputJson.subscription_id ?? riskCase.source_id ?? `sub_${shortRef}`);
     output = { subscription_id: subId, auth_link: `https://rzp.io/sub/${subId}`, status: "sent" };
   } else if (skillId === "place_voice_recovery_call") {
-    output = { call_id: `call_${crypto.randomUUID().slice(0, 10)}`, persona: inputJson.persona ?? "en-IN-NeerjaNeural", tone: inputJson.tone ?? "empathetic", to_phone: riskCase.customer_phone, fallback_tts: true, status: "completed_greeting" };
+    output = { call_id: `call_${crypto.randomUUID().slice(0, 10)}`, persona: inputJson.persona ?? "en-IN-NeerjaNeural", tone: inputJson.tone ?? "empathetic", to_phone: riskCase.customer_phone, script: inputJson.script ?? undefined, fallback_tts: true, status: "completed_greeting" };
   } else if (skillId === "send_whatsapp_nudges") {
     output = { message_id: `wamid.${crypto.randomUUID().slice(0, 12)}`, to_phone: riskCase.customer_phone, template_name: inputJson.template_name ?? "revrecover_upi_1tap", message_preview: inputJson.message_preview, status: "delivered" };
   } else if (skillId === "send_recovery_email" || skillId === "send_recovery_sms") {
@@ -1194,7 +1194,18 @@ export default async (req: Request, _context: Context): Promise<Response> => {
       return jsonResponse({ detail: `Unknown skill '${body.skill_id}'` }, 400);
     }
     const customer = state.customers.find((cu) => cu.id === c.customer_id);
-    const args = { ...defaultArgsForSkill(state, body.skill_id, c), ...(body.input_json ?? {}) };
+    const baseArgs = defaultArgsForSkill(state, body.skill_id, c);
+    let reasoning = `Executed '${body.skill_id.replace(/_/g, " ")}' manually from console.`;
+    if (!body.input_json) {
+      const skillMeta = SKILL_REGISTRY.find((s) => s.id === body.skill_id);
+      const llmPayload = await callGeminiJson<{ args?: Record<string, unknown>; reasoning?: string }>(
+        `Generate realistic JSON args and 1-sentence reasoning for skill '${body.skill_id}' (${skillMeta?.description ?? ""}). Return ONLY JSON: {"args": object, "reasoning": string}.`,
+        `Customer: ${c.customer_name ?? "Customer"}, Email: ${c.customer_email ?? ""}, Amount: ${formatINR(c.amount_paise)} (${c.amount_paise ?? 249900} paise), Diagnosis: ${c.diagnosis_code ?? "payment_failure"}.`,
+      );
+      if (llmPayload?.args) Object.assign(baseArgs, llmPayload.args);
+      if (llmPayload?.reasoning) reasoning = llmPayload.reasoning;
+    }
+    const args = { ...baseArgs, ...(body.input_json ?? {}) };
     const action = checkPolicyAndExecute(
       state,
       c,
@@ -1202,7 +1213,7 @@ export default async (req: Request, _context: Context): Promise<Response> => {
       body.skill_id,
       args,
       "human",
-      `Executed '${body.skill_id.replace(/_/g, " ")}' manually from console.`,
+      reasoning,
     );
     await saveState(state);
     return jsonResponse({ case: c, action });
@@ -1296,7 +1307,13 @@ export default async (req: Request, _context: Context): Promise<Response> => {
     const callId = `call_${crypto.randomUUID().slice(0, 10)}`;
     const persona = body.persona ?? "en-IN-NeerjaNeural";
     const tone = body.tone ?? "empathetic";
-    const { script, suggested_replies } = buildVoiceOpening(state.merchant.name, c.customer_name, c.amount_paise, c.diagnosis_code, persona, tone);
+    const fallbackOpen = buildVoiceOpening(state.merchant.name, c.customer_name, c.amount_paise, c.diagnosis_code, persona, tone);
+    const llmOpen = await callGeminiJson<{ script?: string; suggested_replies?: string[] }>(
+      "You are an Indian fintech voice recovery specialist. Return ONLY JSON: {script: string (2 concise spoken sentences), suggested_replies: string[] (5 short customer reply options)}.",
+      `Merchant: ${state.merchant.name}, Customer: ${c.customer_name ?? "Customer"}, Amount: ${formatINR(c.amount_paise)}, Diagnosis: ${c.diagnosis_code ?? "payment_failure"}, Persona: ${persona}, Tone: ${tone}.`,
+    );
+    const script = llmOpen?.script?.trim() || fallbackOpen.script;
+    const suggested_replies = Array.isArray(llmOpen?.suggested_replies) && llmOpen.suggested_replies.length >= 3 ? llmOpen.suggested_replies.slice(0, 5) : fallbackOpen.suggested_replies;
     appendAudit(state, "voice_agent", "voice.call.started", c.id, `Call ${callId} started with ${persona} (${tone})`);
     await saveState(state);
     return jsonResponse({
